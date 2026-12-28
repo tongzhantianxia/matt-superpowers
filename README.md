@@ -1,11 +1,13 @@
 # Matt + Superpowers
 
-**2.3.0 · 中文工作流 · Python 标准库 · 默认离线**
+**2.4.0 · 中文工作流 · 核心使用 Python 标准库 · 默认离线**
 
 把需求澄清、编码、验证和交付串成一套可复用的个人开发流程。面向 Codex 和 Claude Code，适合同时维护多个仓库和 Git 工作树的开发者。
 
 | 想解决的问题 | 入口 |
 |---|---|
+| 产品、开发、测试和运维怎样交接 | [完整示例、原型、持续验证](docs/delivery.md) |
+| 页面确实运行了吗，重试是否重复写入 | [浏览器场景](examples/desk/page.mjs) · [验收计划](examples/desk/qa.json) |
 | 小改动反复规划、多个技能抢着调度 | [技能分工与工作流](docs/workflow.md) |
 | 新项目需要两份开箱可改的约定 | [AGENTS.md](templates/project/AGENTS.md) · [CLAUDE.md](templates/project/CLAUDE.md) |
 | 补丁过大、模型调用超预算 | [分流与预算](GUIDE.md#分流与预算) |

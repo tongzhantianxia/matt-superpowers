@@ -1,0 +1,31 @@
+name: Independent QA
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 2 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: qa-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install isolated dependencies
+        run: |
+          python3 -B install.py --apply
+          npm ci --prefix browser --ignore-scripts --no-audit --no-fund
+          PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/matt-superpowers/browsers" node browser/node_modules/playwright/cli.js install --with-deps chromium --only-shell
+      - name: Verify tools, seeded defects, recovery and live browser
+        run: python3 -B verify.py

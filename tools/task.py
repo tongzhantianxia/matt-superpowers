@@ -107,7 +107,7 @@ def candidate(root, plan):
         else:
             inputs[name] = digest(p.read_bytes())
     env = words(os.environ.get('MS_QA_ENV','local'))
-    data = [tree, inputs, plan, env, platform.system(), platform.machine(), sys.version]
+    data = [tree, inputs, plan, digest(Path(__file__).read_bytes()), env, platform.system(), platform.machine(), sys.version]
     return dict(head=tree['head'], environment=env, missing=missing,
                 fingerprint=digest(json.dumps(data, sort_keys=True).encode()))
 
@@ -122,6 +122,36 @@ def artifacts(directory):
         require(path.is_file() and path.stat().st_nlink==1,'证据必须为普通文件')
         result[str(path.relative_to(directory))] = digest(path.read_bytes())
     return result
+
+
+def verify_support(plan, run, results):
+    """A passing label alone cannot substantiate a browser or load check."""
+    for c in plan['cases']:
+        ident=c['id']
+        if results.get(ident)!='pass':
+            continue
+        try:
+            if c['kind'] in ('browser','visual') or c.get('browser'):
+                info=load(run/'browser.json')[ident]
+                words(info['browser'])
+                require(info['steps'] and info['screenshots'] and not info['errors'], '页面证据不完整')
+                require((run/(ident+'.zip')).read_bytes().startswith(b'PK'), '缺 Trace')
+                for name in info['screenshots']:
+                    require(file(run,name).read_bytes().startswith(b'\x89PNG\r\n\x1a\n'), '缺截图')
+            if c['kind']=='performance':
+                values=load(run/'performance.json')[ident]
+                for field in ('planned','completed','workers','errors'):
+                    require(type(values[field]) is int and values[field]>=0, '计数无效')
+                for declared in ('planned','workers'):
+                    require(declared not in c or c[declared]==values[declared], '实际负载不等于计划')
+                require(values['planned']==values['completed']>0 and values['workers']>0 and
+                        values['errors']==0, '样本不足或有错误')
+                for field in ('seconds','rps','p50_ms','p95_ms','p99_ms'):
+                    require(type(values[field]) in (int,float) and 0<=values[field]<float('inf'), '指标异常')
+                require(values['seconds']>0 and values['rps']>0 and
+                        values['p50_ms']<=values['p95_ms']<=values['p99_ms'], '分位数或速率异常')
+        except (ValueError,KeyError,TypeError,AttributeError,OSError):
+            results[ident]='blocked'
 
 
 def execute(root, folder, plan, state, check, command, before):
@@ -159,6 +189,7 @@ def execute(root, folder, plan, state, check, command, before):
             record['results']=result
         elif rc!=124:
             record['results']=dict.fromkeys(ids,'fail')
+    verify_support(plan,run,record['results'])
     if candidate(root,plan)!=before:
         record['results']=dict.fromkeys(ids,'stale')
     save(folder,state)
@@ -180,6 +211,8 @@ def report(folder, plan, state, current):
                    h.get('files',{})==artifacts(folder/h['run']))
         except (OSError,ValueError):
             valid=False
+        if valid:
+            verify_support(plan,folder/h['run'],h['results'])
         for ident,status in h['results'].items():
             results[ident]=status if valid else 'stale'
     for c in plan['cases']:
@@ -192,6 +225,8 @@ def report(folder, plan, state, current):
     prd=[f"- {kind} · {text}" for kind,items in plan['delta'].items() for text in items]
     req=[f"- {r['id']} [{r['risk']}] {r['expect']}" for r in plan['requirements']]
     impl=[f"- {r['id']} → {', '.join(r['implementation'])}" for r in plan['requirements']]
+    if plan.get('prototype'):
+        prd.append('- [打开原型]('+file(Path.cwd(),plan['prototype']).as_uri()+')')
     write(folder/'PRD.md',header+'\n'.join(prd+req)+'\n\n原型 '+plan.get('prototype','不涉及页面')+'\n')
     write(folder/'design.md',header+plan['design']+'\n\n'+'\n'.join(impl)+'\n')
     write(folder/'operations.md',header+plan['operations']+'\n')
@@ -204,15 +239,33 @@ def report(folder, plan, state, current):
         line=f"- {c['requirement']} / {ident} · {c['kind']} · {c['check']} · {c['test']}"
         cases.append(line+f"\n  - 操作 {c['steps']}\n  - 预期 {c['expected']}")
         entry=line+f" → {results[ident]} · {h.get('run','无证据')}"
+        if h:
+            entry+=f" · [逐项结果]({h['run']}/result.json)" if 'result.json' in h.get('files',{}) else ''
+            entry+=''.join(f" · [{name}]({h['run']}/{name})" for name in h.get('files',{})
+                           if name.startswith(ident+'-') and name.endswith('.png') or name==ident+'.zip')
         matrix.append(entry)
         if c['kind']=='performance':
             perf.append(entry)
+            if results[ident]=='pass':
+                values=load(folder/h['run']/'performance.json')[ident]
+                perf.extend(f'  - {k} = {v}' for k,v in values.items())
     for h in history:
         issues.append(f"- {h['run']} · {h['check']} · exit={h.get('exit','中断')} · {h['results']}")
     write(folder/'cases.md',header+'\n'.join(cases)+'\n')
-    write(folder/'performance.md',header+('\n'.join(perf) or '未执行，不能据此推断容量。')+'\n')
+    write(folder/'performance.md',header+'仅对本次测量条件负责。未验证真实容量、长期稳定性或生产 SLA。\n\n'+('\n'.join(perf) or '未执行，不能据此推断容量。')+'\n')
+    defects=[]
+    for h in history:
+        for ident,outcome in h['results'].items():
+            if outcome!='fail':
+                continue
+            case=next(c for c in plan['cases'] if c['id']==ident)
+            defects.append(f"- {ident} · {case['steps']} → 预期 {case['expected']} · 失败证据 {h['run']} · 本次 {results[ident]}")
+    write(folder/'defects.md',header+('\n'.join(defects) or '尚无已记录失败。不能据此推断无缺陷。')+'\n')
     summary=dict(status=status, directory=str(folder), cases=results, next_checks=pending,
                  attempts=len(history), **current)
+    write(folder/'handoff.md',header+'当前版本 '+current['head']+'\n\n下一步 '+
+          (', '.join(pending) or ('核对缺失文件' if current['missing'] else '核对项目完整门禁及发布授权'))+
+          '\n\n[验收矩阵](quality.md) · [缺陷复测](defects.md) · [运维](operations.md)\n')
     write(folder/'quality.md',header+f"登记范围 {status} · {current['environment']} · {current['head']}\n"
           +current['fingerprint']+'\n\n'+'\n'.join(matrix)+'\n\n缺失文件 '+str(current['missing'])
           +'\n\n## 执行与复测历史\n\n'+'\n'.join(issues)+'\n')

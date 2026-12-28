@@ -18,3 +18,4 @@ state/
 backups/
 coverage/
 .pytest_cache/
+node_modules/

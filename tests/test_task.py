@@ -113,3 +113,37 @@ class QA(unittest.TestCase):
         self.cli('gate','demo',code=1)
         (self.repo/'qa.json').write_text('{}')
         self.cli('gate','demo',code=2)
+
+    def test_ui_cannot_pass_without_real_browser_artifacts(self):
+        self.spec['requirements'][0]['ui']=True
+        self.spec['prototype']='a.py'
+        self.init(2)
+        for name in ('browser','visual'):
+            self.spec['cases'].append(dict(self.spec['cases'][0],id=name,kind=name))
+        self.init()
+        result='{"browser":"pass","visual":"pass","C1":"pass"}'
+        self.cli('run','demo','unit','--',sys.executable,'-c',
+                 'import os;open(os.environ["MS_QA_RESULT"],"w").write('+repr(result)+')',code=1)
+        self.cli('gate','demo',code=1)
+
+    def test_performance_needs_numeric_observations(self):
+        self.spec['cases'].append(dict(self.spec['cases'][0],id='latency',kind='performance'))
+        self.init()
+        self.cli('run','demo','unit','--',sys.executable,'-c',
+                 'import os;open(os.environ["MS_QA_RESULT"],"w").write(\'{"C1":"pass","latency":"pass"}\')',code=1)
+        self.cli('gate','demo',code=1)
+
+
+    def test_underloaded_run_and_missing_requirement_evidence(self):
+        self.spec['cases'].append(dict(self.spec['cases'][0],id='p',kind='performance',
+                                       planned=60,workers=4))
+        self.init()
+        command="""import os,json
+from pathlib import Path
+p=Path(os.environ['MS_QA_DIR'])
+(p/'result.json').write_text(json.dumps(dict(C1='pass',p='pass')))
+(p/'performance.json').write_text(json.dumps({'p':dict(planned=1,completed=1,workers=1,
+    seconds=1,errors=0,rps=1,p50_ms=1,p95_ms=1,p99_ms=1)}))
+"""
+        self.cli('run','demo','unit','--',sys.executable,'-c',command,code=1)
+        self.assertEqual(self.cli('gate','demo',code=1)['cases']['p'],'blocked')
