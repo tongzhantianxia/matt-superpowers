@@ -1,0 +1,11 @@
+{
+  "projects": [
+    {
+      "root": "/absolute/path/to/an/approved/repository",
+      "allow": ["src/example.py", "tests/test_example.py"],
+      "models": ["deepseek-flash", "deepseek-v4-pro"],
+      "max_bytes": 24000,
+      "max_output_tokens": 8192
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+# Matt + Superpowers
+
+**2.2.0 · 中文工作流 · Python 标准库 · 默认离线**
+
+把需求澄清、编码、验证和交付串成一套可复用的个人开发流程。面向 Codex 和 Claude Code，适合同时维护多个仓库和 Git 工作树的开发者。
+
+| 想解决的问题 | 入口 |
+|---|---|
+| 小改动反复规划、多个技能抢着调度 | [技能分工与工作流](docs/workflow.md) |
+| 新项目需要两份开箱可改的约定 | [AGENTS.md](templates/project/AGENTS.md) · [CLAUDE.md](templates/project/CLAUDE.md) |
+| 补丁过大、模型调用超预算 | [分流与预算](GUIDE.md#分流与预算) |
+| 同一文件有人正在开发，怕误提交 | [Git 改动边界](GUIDE.md#git-改动边界) |
+| 现有项目已有模型、派单和验收流程 | [兼容模式](GUIDE.md#兼容模式) |
+
+## 先体验，再安装
+
+需要 Python 3.9+、Git 2.31+，面向 macOS / Linux。不需要 API Key。以下两组测试只使用本地合成数据和临时 Git 仓库。
+
+```bash
+git clone https://github.com/tongzhantianxia/matt-superpowers.git
+cd matt-superpowers
+python3 -B tools/test_22.py
+python3 -B -m unittest discover -s tests -v
+python3 -B install.py --rules both
+```
+
+最后一条只显示待变更文件。确认预览后，选一种安装方式。
+
+```bash
+python3 -B install.py --apply                 # 只装工具
+python3 -B install.py --rules codex --apply   # 工具与 Codex 偏好
+python3 -B install.py --rules claude --apply  # 工具与 Claude Code 偏好
+python3 -B install.py --rules both --apply    # 工具与两份偏好
+```
+
+安装器把工具放在 `~/.config/matt-superpowers/`。可选规则写入 `~/.codex/AGENTS.md` 和 `~/.claude/CLAUDE.md` 的独立标记区。先合并已有专用流程的冲突，再开启新会话。不同版本的工具文件不会被静默覆盖。安装不修改模型、仓库、Git 钩子或第三方技能。
+
+**项目模板不会自动写进仓库。** 新项目可按需拷贝 [templates/project](templates/project)，已有项目逐条合并。团队必须执行的验收条件应进入版本库和实际检查脚本。
+
+## 一个普通任务
+
+在准备修改的普通 Git 仓库根目录中，让协调者先记下基线，再做离线评估。
+
+```bash
+D="$HOME/.config/matt-superpowers"
+python3 -B "$D/baseline.py" start
+printf '%s\n' '汇总订单数量，空集合返回 0，补边界测试' |
+  python3 -B "$D/dispatch.py" --plan --file src/count.py --lines 60
+```
+
+`--plan` 只做估算。默认授权为空，不向外部发送任何项目材料。发现专用流程后，工具会拒绝接管。即使选择可选的 DeepSeek 服务，也只返回待审候选，不应用补丁、不运行返回命令、不替你提交。
+
+## 组成与边界
+
+- **用户层**保存跨项目偏好。**项目层**定义技术选型、协作分工、风险边界和验收门禁。**本机私有层**保存绝对路径与外发授权。
+- 协调者按任务选择方法，通常是当前 GPT 会话。已有项目采用自身分工。规则文件给出行为指引，脚本只在被调用时执行，不是后台调度器。
+- [Matt Skills](https://github.com/mattpocock/skills) 和 [Superpowers](https://github.com/obra/superpowers) 是独立上游项目。按各自说明选择所需技能。本仓库不捆绑上游源码，也不代表上游官方发行。
+
+详见 [操作与回退指南](GUIDE.md)、[工作流与技能选择](docs/workflow.md)、[版本记录](CHANGELOG.md)。
