@@ -1,0 +1,115 @@
+"""Exercise QA in isolated repositories with independent acceptance cases."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+TOOL = Path(__file__).resolve().parents[1] / 'tools/task.py'
+
+
+class QA(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        self.repo = self.home / 'app'
+        self.repo.mkdir()
+        self.env = dict(HOME=str(self.home), PATH=os.environ['PATH'], GIT_CONFIG_GLOBAL=os.devnull)
+        self.config = self.home / '.config/matt-superpowers'
+        self.config.mkdir(parents=True)
+        (self.config / 'managed-root.txt').write_text('-')
+        self.git('init', '-q')
+        (self.repo / 'a.py').write_text('a=1')
+        self.git('add', 'a.py')
+        self.git('commit', '-qm', 'base')
+        self.spec = dict(id='demo', goal='count', delta={'keep':['old format']},
+                         design='sum counts', operations='rollback to last build',
+                         requirements=[dict(id='R1', expect='zero on empty', risk='normal',
+                                            implementation=['a.py'])],
+                         cases=[dict(id='C1', requirement='R1', kind='positive', steps='clear',
+                                     expected='zero', check='unit', test='a.py')])
+
+    def git(self,*args):
+        subprocess.run(['git','-c','user.name=Test','-c','user.email=test@example.invalid',
+                        '-c','core.hooksPath=/dev/null',*args],cwd=self.repo,env=self.env,check=True,capture_output=True)
+
+    def cli(self, *args, code=0):
+        p = subprocess.run([sys.executable, '-B', str(TOOL), *args], cwd=self.repo,
+                           env=self.env, capture_output=True, text=True, timeout=20)
+        self.assertEqual(p.returncode,code,p.stderr or p.stdout)
+        return json.loads(p.stdout) if code != 2 else p.stderr
+
+    def init(self, code=0):
+        (self.repo/'qa.json').write_text(json.dumps(self.spec))
+        return self.cli('init','qa.json',code=code)
+
+    def record(self, result='pass', code=0, extra=''):
+        script = ('import os,json;json.dump({"C1":'+repr(result)+'},'
+                  'open(os.environ["MS_QA_RESULT"],"w"));'+extra)
+        return self.cli('run','demo','unit','--',sys.executable,'-c',script,code=code)
+
+    def test_reports_and_stale_candidate(self):
+        first=self.init()
+        self.assertEqual(first['status'],'pending')
+        self.cli('gate','demo',code=1)
+        self.assertEqual(self.record()['status'],'pass')
+        status=self.cli('gate','demo')
+        for name in ('PRD.md','design.md','cases.md','quality.md','operations.md','performance.md'):
+            self.assertTrue((Path(status['directory'])/name).stat().st_size)
+        self.assertIn('未执行',(Path(status['directory'])/'performance.md').read_text())
+        self.env['MS_QA_ENV']='new-db'
+        self.assertEqual(self.cli('gate','demo',code=1)['cases']['C1'],'stale')
+        self.env.pop('MS_QA_ENV')
+        (self.repo/'a.py').write_text('a=2')
+        self.assertEqual(self.cli('resume')['cases']['C1'],'stale')
+        self.cli('gate','demo',code=1)
+
+    def test_no_false_green_and_retest_history(self):
+        self.init()
+        self.cli('run','demo','unit','--',sys.executable,'-c','pass',code=1)
+        for value in ('skip','fail','blocked'):
+            self.record(value,1)
+            self.cli('gate','demo',code=1)
+        self.record('pass',1,'raise SystemExit(3)')
+        self.assertEqual(self.record()['attempts'],6)
+        self.assertEqual(self.cli('resume')['status'],'pass')
+
+    def test_plan_gaps_and_scope(self):
+        self.spec['requirements'][0]['risk']='high'
+        self.init(2)
+        self.spec['requirements'][0]['risk']='normal'
+        self.spec['cases'][0]['requirement']='missing'
+        self.init(2)
+        self.spec['cases'][0]['requirement']='R1'
+        self.spec['cases'][0]['test']='../outside'
+        self.init(2)
+        self.spec['cases'][0]['test']='a.py'
+        self.init()
+        self.spec['goal']='other'
+        self.init(2)
+
+    def test_worktree_and_protection(self):
+        self.init()
+        linked=self.home/'linked'
+        self.git('worktree','add','--detach','-q',str(linked))
+        main=self.repo
+        self.repo=linked
+        self.cli('resume',code=2)
+        (self.config/'managed-root.txt').write_text(str(main))
+        for root in (main,linked):
+            self.repo=root
+            self.assertIn('禁止',self.cli('resume',code=2))
+
+    def test_input_changes_and_artifact_tampering(self):
+        self.init()
+        self.record('pass',1,'open("a.py","w").write("changed")')
+        status=self.record()
+        folder=Path(status['directory'])
+        for path in folder.glob('run-*/result.json'):
+            path.write_text('{}')
+        self.cli('gate','demo',code=1)
+        (self.repo/'qa.json').write_text('{}')
+        self.cli('gate','demo',code=2)

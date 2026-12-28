@@ -1,0 +1,277 @@
+"""Local, worktree-scoped acceptance records. A plan contains no executable commands."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import secrets
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+from baseline import digest, git, snapshot
+from compat import CONFIG, require_generic
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def key(name):
+    require(isinstance(name, str) and re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}', name), '无效编号')
+    return name
+
+
+def words(value):
+    require(isinstance(value, str) and value.strip(), '缺少必要描述')
+    return value
+
+
+def file(root, name):
+    p = root / words(name)
+    require(not Path(name).is_absolute() and '..' not in Path(name).parts and
+            p.resolve() == p and root in p.parents and '.git' not in p.parts, '文件超出范围或为链接')
+    return p
+
+
+def load(p):
+    require(p.resolve() == p and p.is_file() and p.stat().st_size <= 2**20, '需要有效的小型 JSON 文件')
+    return json.loads(p.read_text(encoding='utf8'))
+
+
+def write(path, value):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        stream.write(value.encode('utf8'))
+    os.replace(stream.name, path)
+
+
+def validate(root, plan):
+    key(plan['id'])
+    for name in ('goal', 'design', 'operations'):
+        words(plan[name])
+    require(plan['delta'] and plan['requirements'] and plan['cases'], '缺变更、需求或用例')
+    for kind, items in plan['delta'].items():
+        require(kind in ('add','change','remove','keep') and isinstance(items,list) and items, '无效增量')
+        for item in items:
+            words(item)
+    coverage = {}
+    for row in plan['requirements']:
+        ident = key(row['id'])
+        require(ident not in coverage and row['risk'] in ('normal','high'), '重复需求或未知风险')
+        words(row['expect'])
+        require(isinstance(row['implementation'],list) and row['implementation'], '缺实现范围')
+        for path in row['implementation']:
+            file(root,path)
+        coverage[ident] = set()
+    seen = set()
+    for case in plan['cases']:
+        ident = key(case['id'])
+        require(ident not in seen and case['requirement'] in coverage, '重复或游离用例')
+        seen.add(ident)
+        key(case['check'])
+        file(root, case['test'])
+        words(case['steps'])
+        words(case['expected'])
+        require(case['kind'] in ('positive','negative','recovery','browser','visual','performance'),
+                '未知测试类型')
+        coverage[case['requirement']].add(case['kind'])
+    for row in plan['requirements']:
+        need = {'positive'}
+        if row['risk']=='high':
+            need.update(('negative','recovery'))
+        if row.get('ui'):
+            need.update(('browser','visual'))
+            file(root,plan['prototype'])
+        missing = need - coverage[row['id']]
+        require(not missing, '缺用例 '+row['id']+' '+str(sorted(missing)))
+
+
+def candidate(root, plan):
+    tree = snapshot(root)
+    paths = {c['test'] for c in plan['cases']}
+    for r in plan['requirements']:
+        paths.update(r['implementation'])
+    if plan.get('prototype'):
+        paths.add(plan['prototype'])
+    missing = []
+    inputs = {}
+    for name in sorted(paths):
+        p = file(root, name)
+        if not p.is_file() or not p.stat().st_size:
+            missing.append(name)
+        else:
+            inputs[name] = digest(p.read_bytes())
+    env = words(os.environ.get('MS_QA_ENV','local'))
+    data = [tree, inputs, plan, env, platform.system(), platform.machine(), sys.version]
+    return dict(head=tree['head'], environment=env, missing=missing,
+                fingerprint=digest(json.dumps(data, sort_keys=True).encode()))
+
+
+def artifacts(directory):
+    require(directory.resolve()==directory and directory.is_dir(),'证据目录无效')
+    result = {}
+    for path in sorted(directory.rglob('*')):
+        require(not path.is_symlink(), '证据禁止链接')
+        if path.is_dir():
+            continue
+        require(path.is_file() and path.stat().st_nlink==1,'证据必须为普通文件')
+        result[str(path.relative_to(directory))] = digest(path.read_bytes())
+    return result
+
+
+def execute(root, folder, plan, state, check, command, before):
+    ids = [c['id'] for c in plan['cases'] if c['check']==key(check)]
+    require(ids and command, '检查未登记或命令为空')
+    run = folder / ('run-'+secrets.token_hex(8))
+    run.mkdir(mode=0o700)
+    env = dict(os.environ, MS_QA_RESULT=str(run/'result.json'), MS_QA_DIR=str(run))
+    timeout = int(env.get('MS_QA_TIMEOUT','900'))
+    require(0 < timeout <= 86400,'超时时长超出范围')
+    record = dict(check=check, run=run.name, start=int(time.time()), candidate=before['fingerprint'],
+                  command=digest(json.dumps(command).encode()), results=dict.fromkeys(ids,'blocked'))
+    state['history'].append(record)
+    save(folder, state)  # crash or interruption never leaves the previous success active
+    start = time.monotonic()
+    proc = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=sys.stderr,
+                            start_new_session=True)
+    try:
+        rc = proc.wait(timeout=timeout)
+    except BaseException as exc:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+        if not isinstance(exc, subprocess.TimeoutExpired):
+            raise
+        rc = 124
+    record.update(exit=rc, seconds=round(time.monotonic()-start,3), files=artifacts(run))
+    if rc != 124 and (run/'result.json').exists():
+        result = load(run/'result.json')
+        require(set(result)==set(ids) and all(v in ('pass','fail','blocked','skip')
+                for v in result.values()), '用例结果不完整或无效')
+        if rc==0 or 'fail' in result:
+            record['results']=result
+        elif rc!=124:
+            record['results']=dict.fromkeys(ids,'fail')
+    if candidate(root,plan)!=before:
+        record['results']=dict.fromkeys(ids,'stale')
+    save(folder,state)
+    return rc==0 and all(v=='pass' for v in record['results'].values())
+
+
+def save(folder,state):
+    write(folder/'state.json',json.dumps(state,ensure_ascii=False,indent=2))
+
+
+def report(folder, plan, state, current):
+    history=state['history']
+    latest={h['check']:h for h in history}
+    results={}
+    issues=[]
+    for check,h in latest.items():
+        try:
+            valid=(h['candidate']==current['fingerprint'] and
+                   h.get('files',{})==artifacts(folder/h['run']))
+        except (OSError,ValueError):
+            valid=False
+        for ident,status in h['results'].items():
+            results[ident]=status if valid else 'stale'
+    for c in plan['cases']:
+        results.setdefault(c['id'],'pending')
+    pending=sorted({c['check'] for c in plan['cases'] if results[c['id']]!='pass'})
+    status='pass' if not pending and not current['missing'] else 'pending'
+    if 'fail' in results.values():
+        status='fail'
+    header=f"# {plan['id']} · {plan['goal']}\n\n"
+    prd=[f"- {kind} · {text}" for kind,items in plan['delta'].items() for text in items]
+    req=[f"- {r['id']} [{r['risk']}] {r['expect']}" for r in plan['requirements']]
+    impl=[f"- {r['id']} → {', '.join(r['implementation'])}" for r in plan['requirements']]
+    write(folder/'PRD.md',header+'\n'.join(prd+req)+'\n\n原型 '+plan.get('prototype','不涉及页面')+'\n')
+    write(folder/'design.md',header+plan['design']+'\n\n'+'\n'.join(impl)+'\n')
+    write(folder/'operations.md',header+plan['operations']+'\n')
+    cases=[]
+    matrix=[]
+    perf=[]
+    for c in plan['cases']:
+        ident=c['id']
+        h=latest.get(c['check'],{})
+        line=f"- {c['requirement']} / {ident} · {c['kind']} · {c['check']} · {c['test']}"
+        cases.append(line+f"\n  - 操作 {c['steps']}\n  - 预期 {c['expected']}")
+        entry=line+f" → {results[ident]} · {h.get('run','无证据')}"
+        matrix.append(entry)
+        if c['kind']=='performance':
+            perf.append(entry)
+    for h in history:
+        issues.append(f"- {h['run']} · {h['check']} · exit={h.get('exit','中断')} · {h['results']}")
+    write(folder/'cases.md',header+'\n'.join(cases)+'\n')
+    write(folder/'performance.md',header+('\n'.join(perf) or '未执行，不能据此推断容量。')+'\n')
+    summary=dict(status=status, directory=str(folder), cases=results, next_checks=pending,
+                 attempts=len(history), **current)
+    write(folder/'quality.md',header+f"登记范围 {status} · {current['environment']} · {current['head']}\n"
+          +current['fingerprint']+'\n\n'+'\n'.join(matrix)+'\n\n缺失文件 '+str(current['missing'])
+          +'\n\n## 执行与复测历史\n\n'+'\n'.join(issues)+'\n')
+    return summary
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    sub=parser.add_subparsers(dest='action',required=True)
+    sub.add_parser('init').add_argument('spec')
+    sub.add_parser('resume').add_argument('id',nargs='?')
+    sub.add_parser('gate').add_argument('id')
+    run=sub.add_parser('run')
+    run.add_argument('id')
+    run.add_argument('check')
+    run.add_argument('command',nargs=argparse.REMAINDER)
+    args=parser.parse_args()
+    root=Path.cwd().resolve()
+    require_generic(root)
+    require(Path(os.fsdecode(git(root,'rev-parse','--show-toplevel')).rstrip('\n')).resolve()==root,
+            '请在工作树根目录运行')
+    base=CONFIG/'state/qa'/digest(os.fsencode(root))
+    require(base.resolve()==base and root not in base.parents,'状态目录必须独立于仓库')
+    base.mkdir(mode=0o700,parents=True,exist_ok=True)
+    lock_fd=os.open(base/'.lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
+    with os.fdopen(lock_fd,'r+') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if args.action=='init':
+            plan=load(file(root,args.spec))
+            validate(root,plan)
+            folder=base/plan['id']
+            if not folder.exists():
+                before=candidate(root,plan)
+                folder.mkdir(mode=0o700)
+                save(folder,dict(spec=args.spec,plan=plan,baseline=before,history=[]))
+        else:
+            ident=args.id or load(base/'active.json')['id']
+            folder=base/key(ident)
+        state=load(folder/'state.json')
+        plan=state['plan']
+        validate(root,plan)
+        require(load(file(root,state['spec']))==plan and
+                (args.action!='init' or args.spec==state['spec']), '规格已变化，需新任务编号')
+        current=candidate(root,plan)
+        ok=True
+        if args.action=='run':
+            ok=execute(root,folder,plan,state,args.check,args.command,current)
+            current=candidate(root,plan)
+            require(load(file(root,state['spec']))==plan, '运行期间规格变化')
+        summary=report(folder,plan,state,current)
+        write(base/'active.json',json.dumps(dict(id=folder.name)))
+        print(json.dumps(summary,ensure_ascii=False))
+        return int(not ok or (args.action=='gate' and summary['status']!='pass'))
+
+
+if __name__=='__main__':
+    os.umask(0o077)
+    try:
+        sys.exit(main())
+    except (ValueError,KeyError,TypeError,AttributeError,OSError,subprocess.SubprocessError) as exc:
+        print('QA 未完成',str(exc) if type(exc) is ValueError else type(exc).__name__,file=sys.stderr)
+        sys.exit(2)

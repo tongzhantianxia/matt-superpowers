@@ -1,6 +1,6 @@
 # Matt + Superpowers
 
-**2.2.1 · 中文工作流 · Python 标准库 · 默认离线**
+**2.3.0 · 中文工作流 · Python 标准库 · 默认离线**
 
 把需求澄清、编码、验证和交付串成一套可复用的个人开发流程。面向 Codex 和 Claude Code，适合同时维护多个仓库和 Git 工作树的开发者。
 
@@ -57,3 +57,7 @@ printf '%s\n' '汇总订单数量，空集合返回 0，补边界测试' |
 - [Matt Skills](https://github.com/mattpocock/skills) 和 [Superpowers](https://github.com/obra/superpowers) 是独立上游项目。按各自说明选择所需技能。本仓库不捆绑上游源码，也不代表上游官方发行。
 
 详见 [操作与回退指南](GUIDE.md)、[工作流与技能选择](docs/workflow.md)、[版本记录](CHANGELOG.md)。
+
+## 从需求到验收
+
+在本仓库根目录按 [独立 QA 指南](GUIDE.md#独立-qa-与交付物) 运行 [示例计划](examples/qa.json)。工具为每个工作树记录需求与用例、生成交付文档并核对候选和证据。升级已有的公开安装时先用 `python3 -B install.py --upgrade` 预览。

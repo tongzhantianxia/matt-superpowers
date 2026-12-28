@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 HOME = Path.home().resolve()
 BASE = HOME / ".config/matt-superpowers"
 BACKUPS = BASE / "backups"
-TOOLS = ("compat.py", "dispatch.py", "baseline.py", "worktrees.py", "test_22.py")
+TOOLS = ("compat.py", "dispatch.py", "baseline.py", "worktrees.py", "test_22.py", "task.py")
 RULES = {"codex": HOME / ".codex/AGENTS.md", "claude": HOME / ".claude/CLAUDE.md"}
 BEGIN = "<!-- matt-superpowers:begin -->"
 END = "<!-- matt-superpowers:end -->"
@@ -50,14 +50,18 @@ def targets():
     return files | set(RULES.values())
 
 
-def prepare(selected):
+def prepare(selected, upgrade=False):
+    previous = {}
+    if upgrade:
+        version = (read(BASE / 'VERSION') or b'').decode().strip()
+        previous = json.loads((HERE / 'upgrades.json').read_text()).get(version, {})
     items = {}
     for name in (*TOOLS, "VERSION", "GUIDE.md"):
         parent = HERE / "tools" if name in TOOLS else HERE
         path = BASE / name
         current = read(path)
         wanted = (parent / name).read_bytes()
-        if current is not None and current != wanted:
+        if current is not None and current != wanted and digest(current) != previous.get(name):
             raise ValueError(f"保留现有不同版本 {path}，请对比后再更新。")
         items[path] = (current, wanted)
     for name, default in (("local.json", b'{"projects":[]}\n'), ("managed-root.txt", b"-\n")):
@@ -140,11 +144,14 @@ def main():
     ap.add_argument("--apply", action="store_true", help="确认执行，默认只预览")
     ap.add_argument("--rules", choices=("codex", "claude", "both"), help="可选的用户规则片段")
     ap.add_argument("--restore", metavar="ID", help="按备份编号恢复，默认只预览")
+    ap.add_argument("--upgrade", action="store_true", help="仅允许升级摘要匹配的已发布工具")
     args = ap.parse_args()
+    if args.restore and args.upgrade:
+        ap.error("升级与恢复不可合用。")
     if args.restore and args.rules:
         ap.error("恢复时请勿指定 --rules。")
     choice = list(RULES) if args.rules == "both" else [args.rules] if args.rules else []
-    items = restore(args.restore) if args.restore else prepare(choice)
+    items = restore(args.restore) if args.restore else prepare(choice, args.upgrade)
     for path, (old, new) in items.items():
         print("remove" if new is None else "add" if old is None else "update", path.relative_to(HOME))
     print("pending", len(items))

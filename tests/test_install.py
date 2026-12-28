@@ -48,6 +48,18 @@ class InstallTests(unittest.TestCase):
         self.assertFalse((self.base / "dispatch.py").exists())
         self.assertFalse((self.home / ".claude/CLAUDE.md").exists())
 
+    def test_upgrade_retains_private_files_and_rejects_drift(self):
+        self.install("--apply")
+        grants=self.base/"local.json"
+        grants.write_text('{"projects": []}')
+        self.assertIn('pending 0', self.install('--upgrade','--apply'))
+        self.assertTrue((self.base/'task.py').is_file())
+        tool=self.base/'dispatch.py'
+        tool.write_text('# edited')
+        self.install('--upgrade','--apply',ok=False)
+        self.assertEqual(tool.read_text(),'# edited')
+        self.assertEqual(grants.read_text(),'{"projects": []}')
+
     def test_preserve_edits(self):
         output = self.install("--apply")
         self.assertFalse(self.user.exists())

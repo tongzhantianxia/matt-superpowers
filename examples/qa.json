@@ -1,0 +1,13 @@
+{
+  "id": "count",
+  "goal": "返回已选条目数",
+  "delta": {"add": ["支持空集合"], "keep": ["不修改输入"]},
+  "design": "纯函数返回集合长度。对空集合与多条输入分别断言。",
+  "operations": "单测通过后按项目发布。监控异常率，失败回退前一版并重跑用例。",
+  "requirements": [
+    {"id":"R1","risk":"normal","expect":"空集合返回零","implementation":["examples/count.py"]}
+  ],
+  "cases": [
+    {"id":"empty","requirement":"R1","check":"unit","kind":"positive","steps":"传入空列表及两个元素","expected":"返回 0 和 2，输入不变","test":"examples/test_count.py"}
+  ]
+}
