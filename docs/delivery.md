@@ -1,5 +1,7 @@
 # 从需求到值班交接
 
+仅普通项目按阶段推进。用户只指定一个阶段时在其交付物处停止；已授权端到端时按条件自动交接。产品阶段只做 PRD、流程、无代码线框图和验收标准，禁止编写代码、脚本或可执行原型。技术设计只交付方案。开发只做实现、构建、静态检查和开发单测，不跑独立 QA。开发自测通过后显式交付固定候选，下一阶段才运行页面、业务、压测和独立回归。QA 只记录缺陷与证据，不改实现或放宽预期。返修退回开发，重新交付再复测。发布与运维另按授权执行。保留项目已有门禁。
+
 一个协调者复用项目已有事实来源。独立 QA 意味着先锁定业务预期，随后由验收者逐项核实结果。高风险业务仍需项目规定的独立评审和授权。工具无法判断产品方向、需求完整性、真实环境容量或发布许可。
 
 | 节点 | 主要输入与产物 | 自动执行与停止条件 |
@@ -13,24 +15,31 @@
 
 ## 用示例走完全程
 
-[工单计划](../examples/desk/qa.json) 是结构化模板。[原型](../examples/desk/index.html) 下载后可直接在浏览器打开体验临时录入。文件模式只保存在内存中。验收时由 [后端](../examples/desk/service.py) 绑定随机回环端口，浏览器运行同一 HTML 并访问临时 SQLite。没有用户鉴权，禁止对外提供服务。
+[工单计划](../examples/desk/qa.json) 是结构化模板。[产品需求与线框图](../examples/desk/product.md) 先说明用户行为。[开发实现](../examples/desk/index.html) 在开发阶段制作，可下载后在浏览器打开。文件模式只保存在内存中。验收时由 [后端](../examples/desk/service.py) 绑定随机回环端口，浏览器运行同一 HTML 并访问临时 SQLite。没有用户鉴权，禁止对外提供服务。
 
 运行前在本仓库完成 [工具安装](../README.md)。页面验证需要 Node 20+、npm 和系统支持的无头 Chromium。以下步骤只安装本仓库的可选依赖。Linux 构建机需提前准备浏览器系统依赖。
 
 ```bash
 npm ci --prefix browser --ignore-scripts --no-audit --no-fund
-PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/matt-superpowers/browsers" node browser/node_modules/playwright/cli.js install chromium --only-shell
+# 普通开发到这里仅执行自测
 python3 -B verify.py
+# 以下仅在本轮需要交付时执行，会重新自测并提交候选
+python3 -B verify.py --handoff
+# 独立 QA 阶段
+PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/matt-superpowers/browsers" node browser/node_modules/playwright/cli.js install chromium --only-shell
+python3 -B verify.py --qa
 ```
 
-verify.py 先跑工具回归与像素比对单测，再在临时副本故意引入重复写入和窄屏布局错误。日志出现预期的失败断言后必须看到两类缺陷都被拦截、恢复复测通过、原候选通过。任一条件不成立返回非零。最后一行显示当前候选报告目录。只运行原候选可用下列命令。
+默认入口只跑工具和示例单测，不启动浏览器或生成独立 QA 报告。已明确交付时直接使用 --handoff 即可，避免重复自测。独立阶段的 --qa 先检查交付状态，再在临时副本故意引入重复写入和窄屏布局错误。日志出现预期的失败断言后必须看到两类缺陷都被拦截、恢复复测通过、原候选通过。任一条件不成立返回非零。最后一行显示当前候选报告目录。只运行原候选可用下列命令。
 
 ```bash
 python3 -B tools/task.py init examples/desk/qa.json
+python3 -B tools/task.py handoff desk2 -- python3 -B examples/desk/selftest.py
+# 确认进入 qa 后再执行
 for group in service load page; do
-  python3 -B tools/task.py run desk "$group" -- python3 -B examples/desk/check.py "$group" || exit 1
+  python3 -B tools/task.py run desk2 "$group" -- python3 -B examples/desk/check.py "$group" || exit 1
 done
-python3 -B tools/task.py gate desk
+python3 -B tools/task.py gate desk2
 ```
 
 | 本机私有输出 | 复核重点 |
@@ -48,4 +57,4 @@ python3 -B tools/task.py gate desk
 3. 复用已有页面测试，或按 [页面示例](../examples/desk/page.mjs) 编写场景并引入 [运行器](../browser/qa.mjs)。它只支持带显式端口的 HTTP 127.0.0.1 入口，每例全新上下文。fixture 选项仅用于演示的合成数据分区。应用需要跨域、WebSocket、不同浏览器或预期错误响应时，保留项目专用适配器和断言。
 4. 在每个新页面核对初始、加载、空、部分成功、失败、恢复和刷新后状态。至少检查一个窄屏与目标桌面尺寸。按角色核对菜单、入口、实际数据和服务端拒绝。探索双击、交错操作、会话切换和意外中断。发现异常保留复现序列、截图和最小失败用例。示例覆盖固定操作序列，不声称覆盖未知业务。
 5. 固定字体、浏览器、视口、数据和动画后，可调用 capture('detail', approvedPng, 0) 做严格像素比较。基准文件必须经过审核，工具绝不自动更新。示例通过几何断言检查遮挡和越界，并保存截图，没有跨平台共用的像素基准。
-6. 单次验收结束交付质量与风险报告。已有 CI 按变更运行受影响测试、合入前完整回归，低频持续任务按资源预算安排。仅本仓库的 [工作流](../.github/workflows/quality.yml) 在 main 推送、PR、手动和每日 02:17 UTC 触发。它只用合成数据，不上传测试产物，不部署应用。业务仓库必须显式选择自己的持续任务与环境。
+6. 单次验收结束交付质量与风险报告。已有 CI 按变更运行受影响测试、合入前完整回归，低频持续任务按资源预算安排。仅本仓库的 [工作流](../.github/workflows/quality.yml) 在 main 推送与 PR 时只做开发自测。正式版本标签推送时先自测并交付，成功后独立验收。手动及每日 02:17 UTC 任务使用已发布的版本标签，默认选择最新正式版，不对开发分支执行 QA。它只用合成数据，不上传测试产物，不部署应用。业务仓库必须显式选择自己的持续任务与环境。

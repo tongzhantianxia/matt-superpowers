@@ -44,7 +44,51 @@ class QA(unittest.TestCase):
 
     def init(self, code=0):
         (self.repo/'qa.json').write_text(json.dumps(self.spec))
-        return self.cli('init','qa.json',code=code)
+        result=self.cli('init','qa.json',code=code)
+        return self.handoff() if code==0 else result
+
+    def test_development_blocks_qa_until_successful_handoff(self):
+        self.spec.update(id='demo')
+        (self.repo/'qa.json').write_text(json.dumps(self.spec))
+        first=self.cli('init','qa.json')
+        marker=self.home/'qa-ran'
+        run=('run','demo','unit','--',sys.executable,'-c',f'open({str(marker)!r},"w").close()')
+        self.cli(*run,code=2)
+        self.assertFalse(marker.exists())
+        self.assertEqual(first['phase'],'development')
+        self.assertFalse((Path(first['directory'])/'quality.md').exists())
+        self.cli('handoff','demo','--',sys.executable,'-c','raise SystemExit(1)',code=1)
+        self.cli(*run,code=2)
+        self.assertFalse(marker.exists())
+        self.assertEqual(self.handoff()['phase'],'qa')
+        self.record()
+        self.cli('rework','demo')
+        self.cli(*run,code=2)
+        self.assertFalse(marker.exists())
+        self.handoff()
+        self.cli('gate','demo',code=1)
+
+    def test_drift_blocks_execution_and_cannot_revive_an_old_handoff(self):
+        self.init()
+        self.record()
+        path=self.repo/'a.py'
+        path.write_text('changed')
+        self.record(code=2)
+        self.assertEqual(self.cli('resume')['phase'],'development')
+        path.write_text('a=1')
+        self.record(code=2)
+        self.cli('gate','demo',code=1)
+
+    def test_missing_inputs_or_changing_self_test_cannot_handoff(self):
+        (self.repo/'qa.json').write_text(json.dumps(self.spec))
+        self.cli('init','qa.json')
+        self.cli('handoff','demo','--',sys.executable,'-c','open("a.py","w").write("b")',code=1)
+        self.record(code=2)
+        (self.repo/'a.py').unlink()
+        self.handoff(code=2)
+
+    def handoff(self,code=0):
+        return self.cli('handoff','demo','--',sys.executable,'-c','assert 1+1==2',code=code)
 
     def record(self, result='pass', code=0, extra=''):
         script = ('import os,json;json.dump({"C1":'+repr(result)+'},'
@@ -106,6 +150,7 @@ class QA(unittest.TestCase):
     def test_input_changes_and_artifact_tampering(self):
         self.init()
         self.record('pass',1,'open("a.py","w").write("changed")')
+        self.handoff()
         status=self.record()
         folder=Path(status['directory'])
         for path in folder.glob('run-*/result.json'):

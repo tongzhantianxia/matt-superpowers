@@ -162,7 +162,7 @@ def execute(root, folder, plan, state, check, command, before):
     env = dict(os.environ, MS_QA_RESULT=str(run/'result.json'), MS_QA_DIR=str(run))
     timeout = int(env.get('MS_QA_TIMEOUT','900'))
     require(0 < timeout <= 86400,'超时时长超出范围')
-    record = dict(check=check, run=run.name, start=int(time.time()), candidate=before['fingerprint'],
+    record = dict(delivery=state['delivery']['id'], check=check, run=run.name, start=int(time.time()), candidate=before['fingerprint'],
                   command=digest(json.dumps(command).encode()), results=dict.fromkeys(ids,'blocked'))
     state['history'].append(record)
     save(folder, state)  # crash or interruption never leaves the previous success active
@@ -202,12 +202,13 @@ def save(folder,state):
 
 def report(folder, plan, state, current):
     history=state['history']
+    delivery=state.get('delivery')
     latest={h['check']:h for h in history}
     results={}
     issues=[]
     for check,h in latest.items():
         try:
-            valid=(h['candidate']==current['fingerprint'] and
+            valid=(bool(delivery) and h.get('delivery')==delivery['id'] and h['candidate']==current['fingerprint'] and
                    h.get('files',{})==artifacts(folder/h['run']))
         except (OSError,ValueError):
             valid=False
@@ -229,6 +230,12 @@ def report(folder, plan, state, current):
         prd.append('- [打开原型]('+file(Path.cwd(),plan['prototype']).as_uri()+')')
     write(folder/'PRD.md',header+'\n'.join(prd+req)+'\n\n原型 '+plan.get('prototype','不涉及页面')+'\n')
     write(folder/'design.md',header+plan['design']+'\n\n'+'\n'.join(impl)+'\n')
+    if not delivery:
+        write(folder/'handoff.md',header+'开发阶段 · 仅开发自测，等待交付。旧报告仅作历史记录。\n')
+        if (folder/'quality.md').is_file():
+            write(folder/'quality.md',header+'旧候选已失效，待开发重新提测。历史执行记录保存在 state.json。\n')
+        return dict(phase='development',status='pending',directory=str(folder),cases=results,
+                    next_checks=[],attempts=len(history),**current)
     write(folder/'operations.md',header+plan['operations']+'\n')
     cases=[]
     matrix=[]
@@ -261,7 +268,7 @@ def report(folder, plan, state, current):
             case=next(c for c in plan['cases'] if c['id']==ident)
             defects.append(f"- {ident} · {case['steps']} → 预期 {case['expected']} · 失败证据 {h['run']} · 本次 {results[ident]}")
     write(folder/'defects.md',header+('\n'.join(defects) or '尚无已记录失败。不能据此推断无缺陷。')+'\n')
-    summary=dict(status=status, directory=str(folder), cases=results, next_checks=pending,
+    summary=dict(phase='qa',status=status, directory=str(folder), cases=results, next_checks=pending,
                  attempts=len(history), **current)
     write(folder/'handoff.md',header+'当前版本 '+current['head']+'\n\n下一步 '+
           (', '.join(pending) or ('核对缺失文件' if current['missing'] else '核对项目完整门禁及发布授权'))+
@@ -278,6 +285,10 @@ def main():
     sub.add_parser('init').add_argument('spec')
     sub.add_parser('resume').add_argument('id',nargs='?')
     sub.add_parser('gate').add_argument('id')
+    sub.add_parser('rework').add_argument('id')
+    submit=sub.add_parser('handoff')
+    submit.add_argument('id')
+    submit.add_argument('command',nargs=argparse.REMAINDER)
     run=sub.add_parser('run')
     run.add_argument('id')
     run.add_argument('check')
@@ -311,9 +322,33 @@ def main():
                 (args.action!='init' or args.spec==state['spec']), '规格已变化，需新任务编号')
         current=candidate(root,plan)
         ok=True
+        delivery=state.get('delivery')
+        if args.action=='rework' or (delivery and delivery['fingerprint']!=current['fingerprint']):
+            state.pop('delivery',None)
+            save(folder,state)
+        if args.action=='handoff':
+            require(not current['missing'] and args.command,'交付需要完整实现、测试文件和开发自测命令')
+            state.pop('delivery',None)
+            save(folder,state)
+            rc=subprocess.run(args.command,stdin=subprocess.DEVNULL,stdout=sys.stderr).returncode
+            after=candidate(root,plan)
+            ok=rc==0 and after==current and load(file(root,state['spec']))==plan
+            receipt=dict(id=secrets.token_hex(12),fingerprint=current['fingerprint'],
+                         command=digest(json.dumps(args.command).encode()),exit=rc,
+                         submitted=ok,time=int(time.time()))
+            state.setdefault('deliveries',[]).append(receipt)
+            if ok:
+                state['delivery']=receipt
+            save(folder,state)
+            current=after
         if args.action=='run':
+            require(state.get('delivery'),'开发阶段禁止独立 QA，请完成开发自测并交付当前候选')
             ok=execute(root,folder,plan,state,args.check,args.command,current)
             current=candidate(root,plan)
+            if state['delivery']['fingerprint']!=current['fingerprint']:
+                state.pop('delivery')
+                save(folder,state)
+                ok=False
             require(load(file(root,state['spec']))==plan, '运行期间规格变化')
         summary=report(folder,plan,state,current)
         write(base/'active.json',json.dumps(dict(id=folder.name)))

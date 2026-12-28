@@ -1,12 +1,12 @@
 {
-  "id": "desk",
+  "id": "desk2",
   "goal": "值班人员能登记一条待办，断线后可安全重试，刷新后仍能核对记录",
   "delta": {
     "add": ["通过工单标题创建记录，按创建顺序浏览", "提供桌面和窄屏布局"],
     "keep": ["创建失败时保留输入，不破坏旧记录", "相同请求重试至多写入一次"]
   },
-  "prototype": "examples/desk/index.html",
-  "design": "静态原型直接打开使用内存模式。运行态由本机临时 HTTP 服务提供页面和 GET、POST /tickets，SQLite 用请求 ID 去重，验证去空格后长度为 1–40。仅用于合成数据验收，不提供生产鉴权。",
+  "prototype": "examples/desk/product.md",
+  "design": "开发阶段的交互实现直接打开使用内存模式。运行态由本机临时 HTTP 服务提供页面和 GET、POST /tickets，SQLite 用请求 ID 去重，验证去空格后长度为 1–40。仅用于合成数据验收，不提供生产鉴权。",
   "operations": "每次验证创建独立临时库与随机回环端口，退出关闭并清理。观察 5xx、重试后行数与延迟，发生重复写或丢失立即停止交付，保留脱敏证据。回退到已验证标签并复跑同一方案。禁止将演示服务用于线上。",
   "requirements": [
     {"id":"R1","risk":"high","ui":true,"expect":"同一请求最多创建一条，空白标题被拒，刷新可见且布局可用","implementation":["examples/desk/index.html","examples/desk/service.py"]},
