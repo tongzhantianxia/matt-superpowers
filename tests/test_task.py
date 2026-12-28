@@ -87,8 +87,38 @@ class QA(unittest.TestCase):
         (self.repo/'a.py').unlink()
         self.handoff(code=2)
 
-    def handoff(self,code=0):
-        return self.cli('handoff','demo','--',sys.executable,'-c','assert 1+1==2',code=code)
+    def handoff(self,code=0,**changes):
+        evidence=dict(unit=1,selfcheck='pass',lines=[100,100],branches=[10,10],playwright=1,
+                      skipped=0,failed=0,scope='changed')
+        evidence.update(changes)
+        script='import os;open(os.environ["MS_DEV_RESULT"],"w").write('+repr(json.dumps(evidence))+')'
+        return self.cli('handoff','demo','--',sys.executable,'-c',script,code=code)
+
+    def test_developer_evidence_and_thresholds(self):
+        self.init()
+        for value in [dict(unit=0),dict(selfcheck='fail'),dict(lines=[89,100]),
+                      dict(branches=[79,100]),dict(lines=[11,10]),dict(skipped=1),
+                      dict(failed=1),dict(branches=[True,1]),dict(scope='unknown')]:
+            with self.subTest(value=value):
+                self.assertEqual(self.handoff(1,**value)['phase'],'development')
+        self.handoff(playwright=0,lines=[90,100],branches=[80,100])
+        self.cli('handoff','demo','--',sys.executable,'-c','pass',code=1)
+        self.record(code=2)
+        self.handoff(lines=[80,100],branches=[70,100],scope='full')
+        self.handoff(1,lines=[79,100],scope='full')
+        self.handoff(branches=[0,0])
+
+    def test_high_risk_ui_needs_developer_smoke_and_stricter_coverage(self):
+        self.spec['requirements'][0].update(ui=True,risk='high')
+        self.spec['prototype']='a.py'
+        for name in ('negative','recovery','browser','visual'):
+            self.spec['cases'].append(dict(self.spec['cases'][0],id=name,kind=name))
+        self.init()
+        self.handoff(1,playwright=0)
+        self.handoff(1,lines=[94,100])
+        self.handoff(1,branches=[89,100])
+        self.handoff(1,lines=[80,100],scope='full')
+        self.assertEqual(self.handoff(lines=[95,100],branches=[90,100])['attempts'],0)
 
     def record(self, result='pass', code=0, extra=''):
         script = ('import os,json;json.dump({"C1":'+repr(result)+'},'

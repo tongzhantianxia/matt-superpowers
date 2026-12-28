@@ -1,6 +1,6 @@
 # 从需求到值班交接
 
-仅普通项目按阶段推进。用户只指定一个阶段时在其交付物处停止；已授权端到端时按条件自动交接。产品阶段只做 PRD、流程、无代码线框图和验收标准，禁止编写代码、脚本或可执行原型。技术设计只交付方案。开发只做实现、构建、静态检查和开发单测，不跑独立 QA。开发自测通过后显式交付固定候选，下一阶段才运行页面、业务、压测和独立回归。QA 只记录缺陷与证据，不改实现或放宽预期。返修退回开发，重新交付再复测。发布与运维另按授权执行。保留项目已有门禁。
+普通项目按阶段推进。单阶段任务完成后停止，已授权端到端任务按条件交接。产品只做 PRD、流程、无代码线框图和验收标准，不写代码。技术设计只交方案。开发做实现、构建、静态检查、单元测试和功能自查。页面改动或影响用户流程时加定向 Playwright 开发冒烟，核对可见结果和异常。单测独立统计，普通全量行/分支目标 80%/70%，变更 90%/80%，高风险 95%/90%，项目更严要求优先。自测达标后交付固定候选。独立 QA 再做系统页面、跨角色业务、异常恢复、压测与回归，不改实现或预期。返修退回开发，重新交付复测。发布运维另按授权。保留项目门禁。
 
 一个协调者复用项目已有事实来源。独立 QA 意味着先锁定业务预期，随后由验收者逐项核实结果。高风险业务仍需项目规定的独立评审和授权。工具无法判断产品方向、需求完整性、真实环境容量或发布许可。
 
@@ -20,30 +20,34 @@
 运行前在本仓库完成 [工具安装](../README.md)。页面验证需要 Node 20+、npm 和系统支持的无头 Chromium。以下步骤只安装本仓库的可选依赖。Linux 构建机需提前准备浏览器系统依赖。
 
 ```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install coverage==7.6.12
 npm ci --prefix browser --ignore-scripts --no-audit --no-fund
+PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/matt-superpowers/browsers" node browser/node_modules/playwright/cli.js install chromium --only-shell
 # 普通开发到这里仅执行自测
 python3 -B verify.py
 # 以下仅在本轮需要交付时执行，会重新自测并提交候选
 python3 -B verify.py --handoff
 # 独立 QA 阶段
-PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/matt-superpowers/browsers" node browser/node_modules/playwright/cli.js install chromium --only-shell
 python3 -B verify.py --qa
 ```
 
-默认入口只跑工具和示例单测，不启动浏览器或生成独立 QA 报告。已明确交付时直接使用 --handoff 即可，避免重复自测。独立阶段的 --qa 先检查交付状态，再在临时副本故意引入重复写入和窄屏布局错误。日志出现预期的失败断言后必须看到两类缺陷都被拦截、恢复复测通过、原候选通过。任一条件不成立返回非零。最后一行显示当前候选报告目录。只运行原候选可用下列命令。
+默认入口跑工具单测、样例存储逻辑覆盖率、功能自查和 [Playwright 开发冒烟](../examples/desk/dev-smoke.mjs)。开发冒烟只读本地 HTML，不开后端和独立 QA，不跑压测。已明确交付时直接使用 --handoff 即可，避免重复自测。独立阶段的 --qa 先检查交付状态，再在临时副本故意引入重复写入和窄屏布局错误。日志出现预期的失败断言后必须看到两类缺陷都被拦截、恢复复测通过、原候选通过。任一条件不成立返回非零。最后一行显示当前候选报告目录。只运行原候选可用下列命令。
 
 ```bash
 python3 -B tools/task.py init examples/desk/qa.json
-python3 -B tools/task.py handoff desk2 -- python3 -B examples/desk/selftest.py
+python3 -B tools/task.py handoff desk3 -- python3 -B examples/desk/selftest.py
 # 确认进入 qa 后再执行
 for group in service load page; do
-  python3 -B tools/task.py run desk2 "$group" -- python3 -B examples/desk/check.py "$group" || exit 1
+  python3 -B tools/task.py run desk3 "$group" -- python3 -B examples/desk/check.py "$group" || exit 1
 done
-python3 -B tools/task.py gate desk2
+python3 -B tools/task.py gate desk3
 ```
 
 | 本机私有输出 | 复核重点 |
 |---|---|
+| development.md | 单测行与分支计数、开发冒烟及自查，独立于质量报告 |
 | PRD.md、design.md、operations.md | 摘自计划。项目需提供具体决策、原型和实现，工具不会凭空生成业务事实 |
 | cases.md、quality.md | 用例对应需求、脚本、操作、期望、执行状态和证据 |
 | defects.md、handoff.md | 失败、复测和下一步。未登记的探索结果需先补用例 |

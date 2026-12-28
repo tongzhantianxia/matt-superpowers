@@ -25,13 +25,13 @@ def task(cwd,*args,expected=0):
 
 def handoff(cwd):
     task(cwd,'init','examples/desk/qa.json')
-    task(cwd,'handoff','desk2','--',*PY,'examples/desk/selftest.py')
+    task(cwd,'handoff','desk3','--',*PY,'examples/desk/selftest.py')
 
 
 def demo(cwd):
     for group in ('service','load','page'):
-        task(cwd,'run','desk2',group,'--',*PY,'examples/desk/check.py',group)
-    result=task(cwd,'gate','desk2')
+        task(cwd,'run','desk3',group,'--',*PY,'examples/desk/check.py',group)
+    result=task(cwd,'gate','desk3')
     print('Accepted',result['cases'],result['directory'],flush=True)
     return result
 
@@ -41,6 +41,7 @@ def faults():
     with tempfile.TemporaryDirectory() as tmp:
         root=Path(tmp).resolve()
         shutil.copytree(ROOT/'examples/desk',root/'examples/desk')
+        shutil.copyfile(ROOT/'examples/developer.py',root/'examples/developer.py')
         web=root/'browser'
         web.mkdir()
         shutil.copyfile(ROOT/'browser/qa.mjs',web/'qa.mjs')
@@ -54,12 +55,12 @@ def faults():
         page.write_text(good.replace('pending ||=','pending =').replace('grid-template-columns:100%',
                                                                        'grid-template-columns:900px'))
         handoff(root)
-        bad=task(root,'run','desk2','page','--',*PY,'examples/desk/check.py','page',expected=1)
+        bad=task(root,'run','desk3','page','--',*PY,'examples/desk/check.py','page',expected=1)
         if bad['cases']['persist']!='pass':
             raise RuntimeError('Unaffected persistence check must still pass')
         if any(bad['cases'][c]!='fail' for c in ('retry','layout')):
             raise RuntimeError('Expected both regressions to be detected')
-        task(root,'gate','desk2',expected=1)
+        task(root,'gate','desk3',expected=1)
         print('Detected duplicate write and narrow-screen overflow',flush=True)
         page.write_text(good)
         handoff(root)
@@ -78,7 +79,7 @@ if __name__=='__main__':
     mode.add_argument('--qa',action='store_true',help='仅对已交付候选运行独立验收')
     args=parser.parse_args()
     if args.qa:
-        if task(ROOT,'resume','desk2')['phase']!='qa':
+        if task(ROOT,'resume','desk3')['phase']!='qa':
             sys.exit('需先交付当前候选')
         faults()
         demo(ROOT)

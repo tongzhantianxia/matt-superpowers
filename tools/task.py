@@ -236,6 +236,8 @@ def report(folder, plan, state, current):
             write(folder/'quality.md',header+'旧候选已失效，待开发重新提测。历史执行记录保存在 state.json。\n')
         return dict(phase='development',status='pending',directory=str(folder),cases=results,
                     next_checks=[],attempts=len(history),**current)
+    write(folder/'development.md',header+'开发自测（不计独立 QA）\n\n'+
+          '\n'.join(f'- {k} = {v}' for k,v in delivery['developer'].items())+'\n')
     write(folder/'operations.md',header+plan['operations']+'\n')
     cases=[]
     matrix=[]
@@ -277,6 +279,29 @@ def report(folder, plan, state, current):
           +current['fingerprint']+'\n\n'+'\n'.join(matrix)+'\n\n缺失文件 '+str(current['missing'])
           +'\n\n## 执行与复测历史\n\n'+'\n'.join(issues)+'\n')
     return summary
+
+
+def developer_checks(path,plan):
+    """Validate the project's fresh, unit-only counts before admitting a candidate."""
+    data=load(path)
+    require(type(data['unit']) is int and data['unit']>0,'缺少开发单测')
+    require(all(type(data[k]) is int and data[k]==0 for k in ('skipped','failed')),
+            '开发自测存在跳过或失败')
+    require(data['selfcheck']=='pass','缺少功能自查')
+    ui=any(r.get('ui') for r in plan['requirements'])
+    require(type(data['playwright']) is int and data['playwright']>=int(ui),
+            '触及页面的任务需要 Playwright 开发冒烟')
+    scope=data['scope']
+    require(scope in ('full','changed'),'覆盖范围无效')
+    high=any(r['risk']=='high' for r in plan['requirements'])
+    limits=(95,90) if high else (90,80) if scope=='changed' else (80,70)
+    for metric,limit in zip(('lines','branches'),limits):
+        covered,total=data[metric]
+        require(type(total) is int and type(covered) is int and 0<=covered<=total,
+                '覆盖计数无效')
+        require(total or metric=='branches','单测无可执行行')
+        require(100*covered>=limit*total,f'{metric} 单测覆盖低于 {limit}%')
+    return {k:data[k] for k in ('scope','lines','branches','unit','playwright','selfcheck','skipped','failed')}
 
 
 def main():
@@ -330,12 +355,22 @@ def main():
             require(not current['missing'] and args.command,'交付需要完整实现、测试文件和开发自测命令')
             state.pop('delivery',None)
             save(folder,state)
-            rc=subprocess.run(args.command,stdin=subprocess.DEVNULL,stdout=sys.stderr).returncode
+            evidence=None
+            with tempfile.TemporaryDirectory(dir=folder) as tmp:
+                result=Path(tmp)/'dev.json'
+                env=dict(os.environ,MS_DEV_RESULT=str(result))
+                rc=subprocess.run(args.command,env=env,stdin=subprocess.DEVNULL,stdout=sys.stderr).returncode
+                if rc==0:
+                    try:
+                        evidence=developer_checks(result,plan)
+                    except (ValueError,TypeError,KeyError,OSError) as exc:
+                        print('开发证据未通过',str(exc) if type(exc) is ValueError else type(exc).__name__,
+                              file=sys.stderr)
             after=candidate(root,plan)
-            ok=rc==0 and after==current and load(file(root,state['spec']))==plan
+            ok=rc==0 and evidence is not None and after==current and load(file(root,state['spec']))==plan
             receipt=dict(id=secrets.token_hex(12),fingerprint=current['fingerprint'],
                          command=digest(json.dumps(args.command).encode()),exit=rc,
-                         submitted=ok,time=int(time.time()))
+                         submitted=ok,developer=evidence,time=int(time.time()))
             state.setdefault('deliveries',[]).append(receipt)
             if ok:
                 state['delivery']=receipt
