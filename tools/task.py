@@ -185,7 +185,7 @@ def execute(root, folder, plan, state, check, command, before):
         result = load(run/'result.json')
         require(set(result)==set(ids) and all(v in ('pass','fail','blocked','skip')
                 for v in result.values()), '用例结果不完整或无效')
-        if rc==0 or 'fail' in result:
+        if rc==0 or any(value!='pass' for value in result.values()):
             record['results']=result
         elif rc!=124:
             record['results']=dict.fromkeys(ids,'fail')

@@ -147,3 +147,21 @@ p=Path(os.environ['MS_QA_DIR'])
 """
         self.cli('run','demo','unit','--',sys.executable,'-c',command,code=1)
         self.assertEqual(self.cli('gate','demo',code=1)['cases']['p'],'blocked')
+
+    def test_failed_group_preserves_individual_pass_and_skip(self):
+        for ident in ('problem','unavailable'):
+            self.spec['cases'].append(dict(self.spec['cases'][0],id=ident))
+        self.init()
+        expected={'C1':'pass','problem':'fail','unavailable':'skip'}
+        script=('import os;open(os.environ["MS_QA_RESULT"],"w").write('+
+                repr(json.dumps(expected))+');raise SystemExit(1)')
+        actual=self.cli('run','demo','unit','--',sys.executable,'-c',script,code=1)
+        self.assertEqual(actual['cases'],expected)
+        self.assertEqual(self.cli('gate','demo',code=1)['cases'],expected)
+
+    def test_case_named_fail_cannot_mask_runner_error(self):
+        self.spec['cases'][0]['id']='fail'
+        self.init()
+        script='import os;open(os.environ["MS_QA_RESULT"],"w").write(\'{"fail":"pass"}\');raise SystemExit(1)'
+        self.cli('run','demo','unit','--',sys.executable,'-c',script,code=1)
+        self.cli('gate','demo',code=1)

@@ -50,6 +50,8 @@ def faults():
         page.write_text(good.replace('pending ||=','pending =').replace('grid-template-columns:100%',
                                                                        'grid-template-columns:900px'))
         bad=task(root,'run','desk','page','--',*PY,'examples/desk/check.py','page',expected=1)
+        if bad['cases']['persist']!='pass':
+            raise RuntimeError('Unaffected persistence check must still pass')
         if any(bad['cases'][c]!='fail' for c in ('retry','layout')):
             raise RuntimeError('Expected both regressions to be detected')
         task(root,'gate','desk',expected=1)
