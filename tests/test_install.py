@@ -39,6 +39,8 @@ class InstallTests(unittest.TestCase):
         output = self.install("--rules", "both", "--apply")
         backup = output.split("backup ")[1].strip()
         self.assertTrue(self.user.read_text().startswith(before))
+        self.assertTrue((self.base/'engineering/agent-roles.md').is_file())
+        self.assertIn('Evaluator', self.user.read_text())
         self.assertEqual(json.loads((self.base / "local.json").read_text()), {"projects": []})
         self.assertIn("pending 0", self.install("--rules", "both", "--apply"))
         self.install("--restore", backup)

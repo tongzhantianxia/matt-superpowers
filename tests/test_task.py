@@ -47,6 +47,25 @@ class QA(unittest.TestCase):
         result=self.cli('init','qa.json',code=code)
         return self.handoff() if code==0 else result
 
+    def test_evaluator_packet_is_scoped_and_revoked(self):
+        (self.repo/'qa.json').write_text(json.dumps(self.spec))
+        self.cli('init','qa.json')
+        self.cli('packet','demo',code=2)
+        self.handoff()
+        packet=self.cli('packet','demo')
+        self.assertEqual(packet['role'],'Evaluator')
+        self.assertEqual(packet['cases'][0]['expected'],'zero')
+        self.assertFalse({'history','developer','command','directory'} & packet.keys())
+        self.assertNotIn('test',packet['cases'][0])
+        self.assertNotIn('implementation',packet['requirements'][0])
+        self.assertEqual(packet['fingerprint'],self.cli('resume')['fingerprint'])
+        self.cli('rework','demo')
+        self.cli('packet','demo',code=2)
+        self.handoff()
+        (self.repo/'a.py').write_text('a=2')
+        self.cli('packet','demo',code=2)
+        self.record(code=2)
+
     def test_development_blocks_qa_until_successful_handoff(self):
         self.spec.update(id='demo')
         (self.repo/'qa.json').write_text(json.dumps(self.spec))

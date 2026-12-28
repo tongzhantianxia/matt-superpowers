@@ -1,11 +1,12 @@
 # Matt + Superpowers
 
-**2.4.4 · 中文工作流 · 核心使用 Python 标准库 · 默认离线**
+**2.5.0 · 中文工作流 · 核心使用 Python 标准库 · 默认离线**
 
 把需求澄清、编码、验证和交付串成一套可复用的个人开发流程。面向 Codex 和 Claude Code，适合同时维护多个仓库和 Git 工作树的开发者。
 
 | 想解决的问题 | 入口 |
 |---|---|
+| 三个角色怎样隔离与交接 | [角色分工](engineering/agent-roles.md) · [阶段和恢复](engineering/lifecycle.md) · [本机验收预期](GUIDE.md#阶段边界) |
 | 产品、开发、测试和运维怎样交接 | [完整示例、原型、持续验证](docs/delivery.md) |
 | 页面确实运行了吗，重试是否重复写入 | [浏览器场景](examples/desk/page.mjs) · [验收计划](examples/desk/qa.json) |
 | 小改动反复规划、多个技能抢着调度 | [技能分工与工作流](docs/workflow.md) |
@@ -16,7 +17,7 @@
 
 ## 分阶段执行
 
-产品阶段仅编写 [需求和无代码线框图](examples/desk/product.md)。技术设计交付方案，开发阶段完成实现和单测。默认 verify.py 执行单测、样例覆盖率、功能自查和 Playwright 开发冒烟。候选交付与独立 QA 分开执行，见 [交付说明](docs/delivery.md)。升级至 2.4.4 后需按 [覆盖率门禁](GUIDE.md#开发自测与覆盖率) 提供增量和关键场景证据并重新交付旧任务，原报告仅保留历史参考。
+产品阶段仅编写 [需求和无代码线框图](examples/desk/product.md)。技术设计交付方案，开发阶段完成实现和单测。默认 verify.py 执行单测、样例覆盖率、功能自查和 Playwright 开发冒烟。候选交付与独立 QA 分开执行，见 [交付说明](docs/delivery.md)。升级至 2.5.0 后需按 [覆盖率门禁](GUIDE.md#开发自测与覆盖率) 提供增量和关键场景证据并重新交付旧任务，原报告仅保留历史参考。
 
 ## 先体验，再安装
 

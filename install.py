@@ -16,6 +16,8 @@ HOME = Path.home().resolve()
 BASE = HOME / ".config/matt-superpowers"
 BACKUPS = BASE / "backups"
 TOOLS = ("compat.py", "dispatch.py", "baseline.py", "worktrees.py", "test_22.py", "task.py")
+GUIDES = tuple("engineering/" + name + ".md" for name in
+               ("agent-roles", "lifecycle", "quality-policy", "evidence-policy"))
 RULES = {"codex": HOME / ".codex/AGENTS.md", "claude": HOME / ".claude/CLAUDE.md"}
 BEGIN = "<!-- matt-superpowers:begin -->"
 END = "<!-- matt-superpowers:end -->"
@@ -46,7 +48,7 @@ def rules(old, source):
 
 
 def targets():
-    files = {BASE / name for name in (*TOOLS, "GUIDE.md", "VERSION", "local.json", "managed-root.txt")}
+    files = {BASE / name for name in (*TOOLS, *GUIDES, "GUIDE.md", "VERSION", "local.json", "managed-root.txt")}
     return files | set(RULES.values())
 
 
@@ -56,7 +58,7 @@ def prepare(selected, upgrade=False):
         version = (read(BASE / 'VERSION') or b'').decode().strip()
         previous = json.loads((HERE / 'upgrades.json').read_text()).get(version, {})
     items = {}
-    for name in (*TOOLS, "VERSION", "GUIDE.md"):
+    for name in (*TOOLS, *GUIDES, "VERSION", "GUIDE.md"):
         parent = HERE / "tools" if name in TOOLS else HERE
         path = BASE / name
         current = read(path)

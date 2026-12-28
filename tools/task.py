@@ -343,6 +343,7 @@ def main():
     sub=parser.add_subparsers(dest='action',required=True)
     sub.add_parser('init').add_argument('spec')
     sub.add_parser('resume').add_argument('id',nargs='?')
+    sub.add_parser('packet',help='导出独立验收预期，仅写到标准输出').add_argument('id')
     sub.add_parser('gate').add_argument('id')
     sub.add_parser('rework').add_argument('id')
     submit=sub.add_parser('handoff')
@@ -385,6 +386,17 @@ def main():
         if args.action=='rework' or (delivery and delivery['fingerprint']!=current['fingerprint']):
             state.pop('delivery',None)
             save(folder,state)
+        if args.action=='packet':
+            require(state.get('delivery') and not current['missing'],'需先交付完整且有效的候选')
+            packet=dict(role='Evaluator',id=plan['id'],goal=plan['goal'],delta=plan['delta'],
+                        fingerprint=current['fingerprint'],head=current['head'],
+                        environment=current['environment'],delivery=state['delivery']['id'],
+                        requirements=[{k:r[k] for k in ('id','expect','risk','ui') if k in r}
+                                      for r in plan['requirements']],
+                        cases=[{k:c[k] for k in ('id','requirement','kind','steps','expected','critical') if k in c}
+                               for c in plan['cases']])
+            print(json.dumps(packet,ensure_ascii=False))
+            return 0
         if args.action=='handoff':
             require(not current['missing'] and args.command,'交付需要完整实现、测试文件和开发自测命令')
             state.pop('delivery',None)
