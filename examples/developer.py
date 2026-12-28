@@ -10,7 +10,7 @@ import unittest
 import coverage
 
 
-def measure(module, suite, check, page=None):
+def measure(module, suite, check, page=None, *, storage_scenario=False):
     folder=Path(module).resolve().parent
     cov=coverage.Coverage(data_file=None,branch=True,include=[str(Path(module).resolve())])
     cov.start()
@@ -32,8 +32,15 @@ def measure(module, suite, check, page=None):
     check()
     if page:
         subprocess.run(['node',str(folder/page)],check=True,timeout=45)
-    data=dict(scope='full',lines=lines,branches=branches,unit=result.testsRun,
+    # Standalone new-feature fixtures start with no business module. Every
+    # executable line and branch in this new module belongs to the increment.
+    # For an existing implementation, intersect the unit report with Git hunks.
+    data=dict(scope='changed',lines=lines,branches=branches,unit=result.testsRun,
               skipped=0,failed=0,selfcheck='pass',playwright=int(bool(page)))
+    if storage_scenario:
+        # The whole Storage suite exercises one scenario and its failure paths.
+        data['critical']={'unit':dict(status='pass',lines=lines)}
     print('开发自测',Path(module).name,data,flush=True)
     if os.environ.get('MS_DEV_RESULT'):
+        data.update(base=os.environ['MS_BASE_HEAD'],candidate=os.environ['MS_CANDIDATE'])
         Path(os.environ['MS_DEV_RESULT']).write_text(json.dumps(data))

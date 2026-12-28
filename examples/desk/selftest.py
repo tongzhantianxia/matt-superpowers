@@ -48,4 +48,4 @@ def inspect_sample():
 
 
 if __name__=='__main__':
-    measure(Path(__file__).with_name('storage.py'),Storage,inspect_sample,'dev-smoke.mjs')
+    measure(Path(__file__).with_name('storage.py'),Storage,inspect_sample,'dev-smoke.mjs',storage_scenario=True)

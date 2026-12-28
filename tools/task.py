@@ -62,7 +62,7 @@ def validate(root, plan):
     coverage = {}
     for row in plan['requirements']:
         ident = key(row['id'])
-        require(ident not in coverage and row['risk'] in ('normal','high'), '重复需求或未知风险')
+        require(ident not in coverage and row['risk'] in ('normal','core','high'), '重复需求或未知风险')
         words(row['expect'])
         require(isinstance(row['implementation'],list) and row['implementation'], '缺实现范围')
         for path in row['implementation']:
@@ -72,6 +72,7 @@ def validate(root, plan):
     for case in plan['cases']:
         ident = key(case['id'])
         require(ident not in seen and case['requirement'] in coverage, '重复或游离用例')
+        require(type(case.get('critical',False)) is bool,'关键场景标识必须为布尔值')
         seen.add(ident)
         key(case['check'])
         file(root, case['test'])
@@ -82,7 +83,7 @@ def validate(root, plan):
         coverage[case['requirement']].add(case['kind'])
     for row in plan['requirements']:
         need = {'positive'}
-        if row['risk']=='high':
+        if row['risk'] in ('core','high'):
             need.update(('negative','recovery'))
         if row.get('ui'):
             need.update(('browser','visual'))
@@ -281,7 +282,25 @@ def report(folder, plan, state, current):
     return summary
 
 
-def developer_checks(path,plan):
+def needs_delta(root,plan,base):
+    if set(plan['delta'])-{'keep'}:
+        return True
+    # Guard keep-only plans against tracked, staged, committed and new implementation changes.
+    paths={str(Path(p)) for r in plan['requirements'] for p in r['implementation']}
+    tracked=set(os.fsdecode(git(root,'ls-files','-z')).split('\0'))
+    changed=set(os.fsdecode(git(root,'diff','--no-ext-diff','--no-renames','--name-only','-z',base,'--')).split('\0'))
+    return bool(paths-tracked or paths & changed)
+
+
+def threshold(counts,metric,limit):
+    require(isinstance(counts,list) and len(counts)==2,'需要覆盖计数对')
+    covered,total=counts
+    require(type(total) is int and type(covered) is int and 0<=covered<=total,'覆盖计数无效')
+    require(total or metric=='branches','单测无可执行行')
+    require(100*covered>=limit*total,f'{metric} 单测覆盖低于 {limit}%')
+
+
+def developer_checks(path,plan,root,base,fingerprint):
     """Validate the project's fresh, unit-only counts before admitting a candidate."""
     data=load(path)
     require(type(data['unit']) is int and data['unit']>0,'缺少开发单测')
@@ -291,17 +310,32 @@ def developer_checks(path,plan):
     ui=any(r.get('ui') for r in plan['requirements'])
     require(type(data['playwright']) is int and data['playwright']>=int(ui),
             '触及页面的任务需要 Playwright 开发冒烟')
+    require(data.get('base')==base and data.get('candidate')==fingerprint,
+            '缺少当前 Git 基线或候选指纹，禁止复用旧覆盖报告')
     scope=data['scope']
     require(scope in ('full','changed'),'覆盖范围无效')
-    high=any(r['risk']=='high' for r in plan['requirements'])
-    limits=(95,90) if high else (90,80) if scope=='changed' else (80,70)
+    require(scope=='changed' or not needs_delta(root,plan,base),'新增或变更必须单独报告增量覆盖率')
+    protected={r['id'] for r in plan['requirements'] if r['risk'] in ('core','high')}
+    limits=(95,90) if len(protected)==len(plan['requirements']) else (90,80) if scope=='changed' else (80,70)
     for metric,limit in zip(('lines','branches'),limits):
-        covered,total=data[metric]
-        require(type(total) is int and type(covered) is int and 0<=covered<=total,
-                '覆盖计数无效')
-        require(total or metric=='branches','单测无可执行行')
-        require(100*covered>=limit*total,f'{metric} 单测覆盖低于 {limit}%')
-    return {k:data[k] for k in ('scope','lines','branches','unit','playwright','selfcheck','skipped','failed')}
+        threshold(data[metric],metric,limit)
+    evidence={k:data[k] for k in ('base','candidate','scope','lines','branches','unit','playwright',
+                                  'selfcheck','skipped','failed')}
+    if protected and len(plan['requirements'])>1:
+        groups=data.get('protected',{})
+        require(isinstance(groups,dict) and set(groups)==protected,'缺核心或高风险需求单独覆盖率')
+        for counts in groups.values():
+            threshold(counts['lines'],'lines',95)
+            threshold(counts['branches'],'branches',90)
+        evidence['protected']=groups
+    critical={c['id'] for c in plan['cases'] if c.get('critical')}
+    scenarios=data.get('critical',{})
+    require(isinstance(scenarios,dict) and set(scenarios)==critical,'关键场景与预登记用例不一致')
+    for ident,item in scenarios.items():
+        require(item['status']=='pass','关键场景未通过 '+ident)
+        threshold(item['lines'],'lines',100)
+    evidence['critical']=scenarios
+    return evidence
 
 
 def main():
@@ -358,11 +392,13 @@ def main():
             evidence=None
             with tempfile.TemporaryDirectory(dir=folder) as tmp:
                 result=Path(tmp)/'dev.json'
-                env=dict(os.environ,MS_DEV_RESULT=str(result))
+                head=state['baseline']['head']
+                env=dict(os.environ,MS_DEV_RESULT=str(result),MS_BASE_HEAD=head,
+                         MS_CANDIDATE=current['fingerprint'])
                 rc=subprocess.run(args.command,env=env,stdin=subprocess.DEVNULL,stdout=sys.stderr).returncode
                 if rc==0:
                     try:
-                        evidence=developer_checks(result,plan)
+                        evidence=developer_checks(result,plan,root,head,current['fingerprint'])
                     except (ValueError,TypeError,KeyError,OSError) as exc:
                         print('开发证据未通过',str(exc) if type(exc) is ValueError else type(exc).__name__,
                               file=sys.stderr)

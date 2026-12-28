@@ -1,5 +1,5 @@
 {
-  "id": "desk3",
+  "id": "desk4",
   "goal": "值班人员能登记一条待办，断线后可安全重试，刷新后仍能核对记录",
   "delta": {
     "add": ["通过工单标题创建记录，按创建顺序浏览", "提供桌面和窄屏布局"],
@@ -9,17 +9,16 @@
   "design": "开发阶段的交互实现直接打开使用内存模式。运行态由本机临时 HTTP 服务提供页面和 GET、POST /tickets，SQLite 用请求 ID 去重，验证去空格后长度为 1–40。仅用于合成数据验收，不提供生产鉴权。",
   "operations": "每次验证创建独立临时库与随机回环端口，退出关闭并清理。观察 5xx、重试后行数与延迟，发生重复写或丢失立即停止交付，保留脱敏证据。回退到已验证标签并复跑同一方案。禁止将演示服务用于线上。",
   "requirements": [
-    {"id":"R1","risk":"high","ui":true,"expect":"同一请求最多创建一条，空白标题被拒，刷新可见且布局可用","implementation":["examples/desk/index.html","examples/desk/service.py","examples/desk/storage.py"]},
-    {"id":"R2","risk":"normal","expect":"固定小样本下读取成功，报告实际吞吐与分位数","implementation":["examples/desk/service.py","examples/desk/storage.py"]}
+    {"id":"R1","risk":"high","ui":true,"expect":"同一请求最多创建一条，空白标题被拒，刷新可见且布局可用。固定小样本下读取成功，报告实际吞吐与分位数","implementation":["examples/desk/index.html","examples/desk/service.py","examples/desk/storage.py"]}
   ],
   "cases": [
-    {"id":"unit","requirement":"R1","kind":"positive","check":"service","test":"examples/desk/check.py","steps":"提交两次相同编号","expected":"仅一条，内容不变"},
+    {"id":"unit","critical":true,"requirement":"R1","kind":"positive","check":"service","test":"examples/desk/check.py","steps":"提交两次相同编号","expected":"仅一条，内容不变"},
     {"id":"reject","requirement":"R1","kind":"negative","check":"service","test":"examples/desk/check.py","steps":"提交空白、超长标题","expected":"全部拒绝，无写入"},
     {"id":"persist","requirement":"R1","kind":"browser","check":"page","test":"examples/desk/page.mjs","steps":"新建，刷新，查接口与独立数据库连接","expected":"页面和存储各一条匹配记录"},
     {"id":"retry","browser":true,"requirement":"R1","kind":"recovery","check":"page","test":"examples/desk/page.mjs","steps":"第一次提交写入后丢失回执，再点击重试","expected":"保留输入，重试成功且没有重复数据"},
     {"id":"layout","requirement":"R1","kind":"visual","check":"page","test":"examples/desk/page.mjs","steps":"桌面和窄屏检查控件尺寸、越界、遮挡、焦点","expected":"布局无溢出且键盘可达"},
     {"id":"explore","requirement":"R1","kind":"browser","check":"page","test":"examples/desk/page.mjs","steps":"探索空格、超长输入、键盘提交、连续点击","expected":"无空白或重复写入，长文本不撑破布局"},
-    {"id":"read","requirement":"R2","kind":"positive","check":"load","test":"examples/desk/check.py","steps":"读取合成数据","expected":"状态和正文一致"},
-    {"id":"sample","planned":60,"workers":4,"requirement":"R2","kind":"performance","check":"load","test":"examples/desk/check.py","steps":"预热后 4 个工作线程读取 60 次","expected":"全部完成且错误数为零，仅记录延迟，不外推容量"}
+    {"id":"read","requirement":"R1","kind":"positive","check":"load","test":"examples/desk/check.py","steps":"读取合成数据","expected":"状态和正文一致"},
+    {"id":"sample","planned":60,"workers":4,"requirement":"R1","kind":"performance","check":"load","test":"examples/desk/check.py","steps":"预热后 4 个工作线程读取 60 次","expected":"全部完成且错误数为零，仅记录延迟，不外推容量"}
   ]
 }

@@ -87,12 +87,71 @@ class QA(unittest.TestCase):
         (self.repo/'a.py').unlink()
         self.handoff(code=2)
 
-    def handoff(self,code=0,**changes):
+    def handoff(self,code=0,ident='demo',**changes):
         evidence=dict(unit=1,selfcheck='pass',lines=[100,100],branches=[10,10],playwright=1,
                       skipped=0,failed=0,scope='changed')
         evidence.update(changes)
-        script='import os;open(os.environ["MS_DEV_RESULT"],"w").write('+repr(json.dumps(evidence))+')'
-        return self.cli('handoff','demo','--',sys.executable,'-c',script,code=code)
+        script=('import json,os;d=dict(base=os.environ.get("MS_BASE_HEAD"),candidate=os.environ.get("MS_CANDIDATE"));'
+                'd.update('+repr(evidence)+');json.dump(d,open(os.environ["MS_DEV_RESULT"],"w"))')
+        return self.cli('handoff',ident,'--',sys.executable,'-c',script,code=code)
+
+    def test_new_and_modified_cannot_use_full_coverage_or_replay(self):
+        self.spec['delta']={'add':['new'], 'change':['existing']}
+        self.init()
+        for invalid in (dict(scope='full'),dict(base='0'*40),dict(candidate='old'),
+                        dict(lines=[89999,100000]),dict(branches=[79999,100000])):
+            result=self.handoff(1,**invalid)
+            self.assertEqual(result['phase'],'development')
+            self.record(code=2)
+            self.cli('gate','demo',code=1)
+        self.handoff(lines=[90,100],branches=[80,100])
+
+    def test_keep_cannot_hide_modified_or_untracked_implementation(self):
+        self.init()
+        self.handoff(lines=[80,100],branches=[70,100],scope='full')
+        self.handoff(1,branches=[69,100],scope='full')
+        (self.repo/'a.py').write_text('a=2')
+        self.handoff(1,scope='full')
+        self.git('add','a.py')
+        self.git('commit','-qm','changed')
+        self.handoff(1,scope='full')
+        self.handoff()
+        (self.repo/'new.py').write_text('a=3')
+        self.spec['requirements'][0]['implementation'].append('new.py')
+        self.spec['id']='other'
+        (self.repo/'next.json').write_text(json.dumps(self.spec))
+        self.cli('init','next.json')
+        self.assertEqual(self.cli('resume','other')['phase'],'development')
+        self.handoff(1,ident='other',scope='full')
+
+    def test_all_critical_scenarios_and_lines_required_before_qa(self):
+        self.spec['delta']={'change':['new logic']}
+        self.spec['cases'][0]['critical']=True
+        self.spec['cases'].append(dict(self.spec['cases'][0],id='C2'))
+        (self.repo/'qa.json').write_text(json.dumps(self.spec))
+        self.cli('init','qa.json')
+        good=dict(status='pass',lines=[7,7])
+        for bad in ({},dict(C1=good),dict(C1=good,C2=dict(good,lines=[99999,100000])),
+                    dict(C1=good,C2=dict(good,status='skip')),dict(C1=good,C2=dict(good,lines=[0,0])),
+                    dict(C1=good,C2=good,extra=good)):
+            self.handoff(1,critical=bad)
+            self.record(code=2)
+        self.assertEqual(self.handoff(critical=dict(C1=good,C2=good))['attempts'],0)
+        self.assertIn('用例结果不完整',self.record(code=2))
+        self.cli('gate','demo',code=1)
+
+    def test_core_risk_cannot_be_diluted_by_normal_counts(self):
+        self.spec['delta']={'add':['core']}
+        self.spec['requirements'].append(dict(self.spec['requirements'][0],id='core',risk='core'))
+        for name in ('positive','negative','recovery'):
+            self.spec['cases'].append(dict(self.spec['cases'][0],requirement='core',id=name,kind=name))
+        (self.repo/'qa.json').write_text(json.dumps(self.spec))
+        self.cli('init','qa.json')
+        self.handoff(1)
+        for lines,branches in ((94,100),(100,89)):
+            self.handoff(1,protected={'core':dict(lines=[lines,100],branches=[branches,100])})
+        self.handoff(lines=[90,100],branches=[80,100],
+                     protected={'core':dict(lines=[95,100],branches=[90,100])})
 
     def test_developer_evidence_and_thresholds(self):
         self.init()

@@ -1,6 +1,6 @@
 # 从需求到值班交接
 
-普通项目按阶段推进。单阶段任务完成后停止，已授权端到端任务按条件交接。产品只做 PRD、流程、无代码线框图和验收标准，不写代码。技术设计只交方案。开发做实现、构建、静态检查、单元测试和功能自查。页面改动或影响用户流程时加定向 Playwright 开发冒烟，核对可见结果和异常。单测独立统计，普通全量行/分支目标 80%/70%，变更 90%/80%，高风险 95%/90%，项目更严要求优先。自测达标后交付固定候选。独立 QA 再做系统页面、跨角色业务、异常恢复、压测与回归，不改实现或预期。返修退回开发，重新交付复测。发布运维另按授权。保留项目门禁。
+普通项目按阶段推进。单阶段任务完成后停止，已授权端到端任务按条件交接。产品只做 PRD、流程、无代码线框图和验收标准，不写代码。技术设计只交方案。开发做实现、构建、静态检查、单元测试和功能自查。页面改动或影响用户流程时加定向 Playwright 开发冒烟，核对可见结果和异常。单测独立统计，存量整体行/分支目标 ≥80%/70%，新增或修改 ≥90%/80%，核心业务或高风险 ≥95%/90%。关键业务场景行覆盖率 100%、场景验证 100%。按适用范围分别检查，项目更严要求优先。缺证据或不达标禁止提测，全量不得抵扣增量。达标后交付固定候选。独立 QA 再做系统页面、跨角色业务、异常恢复、压测与回归，不改实现或预期。返修退回开发，重新交付复测。发布运维另按授权。保留项目门禁。
 
 一个协调者复用项目已有事实来源。独立 QA 意味着先锁定业务预期，随后由验收者逐项核实结果。高风险业务仍需项目规定的独立评审和授权。工具无法判断产品方向、需求完整性、真实环境容量或发布许可。
 
@@ -37,12 +37,12 @@ python3 -B verify.py --qa
 
 ```bash
 python3 -B tools/task.py init examples/desk/qa.json
-python3 -B tools/task.py handoff desk3 -- python3 -B examples/desk/selftest.py
+python3 -B tools/task.py handoff desk4 -- python3 -B examples/desk/selftest.py
 # 确认进入 qa 后再执行
 for group in service load page; do
-  python3 -B tools/task.py run desk3 "$group" -- python3 -B examples/desk/check.py "$group" || exit 1
+  python3 -B tools/task.py run desk4 "$group" -- python3 -B examples/desk/check.py "$group" || exit 1
 done
-python3 -B tools/task.py gate desk3
+python3 -B tools/task.py gate desk4
 ```
 
 | 本机私有输出 | 复核重点 |
@@ -62,3 +62,18 @@ python3 -B tools/task.py gate desk3
 4. 在每个新页面核对初始、加载、空、部分成功、失败、恢复和刷新后状态。至少检查一个窄屏与目标桌面尺寸。按角色核对菜单、入口、实际数据和服务端拒绝。探索双击、交错操作、会话切换和意外中断。发现异常保留复现序列、截图和最小失败用例。示例覆盖固定操作序列，不声称覆盖未知业务。
 5. 固定字体、浏览器、视口、数据和动画后，可调用 capture('detail', approvedPng, 0) 做严格像素比较。基准文件必须经过审核，工具绝不自动更新。示例通过几何断言检查遮挡和越界，并保存截图，没有跨平台共用的像素基准。
 6. 单次验收结束交付质量与风险报告。已有 CI 按变更运行受影响测试、合入前完整回归，低频持续任务按资源预算安排。仅本仓库的 [工作流](../.github/workflows/quality.yml) 在 main 推送与 PR 时只做开发自测。正式版本标签推送时先自测并交付，成功后独立验收。手动及每日 02:17 UTC 任务使用已发布的版本标签，默认选择最新正式版，不对开发分支执行 QA。它只用合成数据，不上传测试产物，不部署应用。业务仓库必须显式选择自己的持续任务与环境。
+
+## 提测证据示例
+
+工单场景中，开发单测验证正常写入、重复请求和拒绝路径。登记为关键场景的 unit 通过后，独立验收者仍会用自己的数据验证。以下示例只用于说明字段，实际数值必须由适配器实时采集。base 和 candidate 用运行时变量值替换。
+
+```json
+{
+  "base":"<MS_BASE_HEAD>", "candidate":"<MS_CANDIDATE>",
+  "scope":"changed", "lines":[8,8], "branches":[2,2],
+  "unit":2, "failed":0, "skipped":0, "playwright":1, "selfcheck":"pass",
+  "critical":{"unit":{"status":"pass","lines":[8,8]}}
+}
+```
+
+见 [覆盖率门禁](../GUIDE.md#开发自测与覆盖率)。示例的工单业务模块整体视为新文件。项目接入时应按真实 Git 基线计算增量。
