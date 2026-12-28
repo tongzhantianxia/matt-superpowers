@@ -76,6 +76,35 @@ class Offline(unittest.TestCase):
         self.assertEqual(self.preview("--level","L2")["route"],"local")
         with self.assertRaises(ValueError): self.preview("--level","L2","--send")
 
+    def test_implicit_visibility_never_goes_to_a_model(self):
+        for brief in ("订单列表只能看到自己创建的记录", "订单列表只展示当前账号创建的订单",
+                      "让不同公司的员工看不到彼此的记录", "限制客户可见范围", "仅限本人",
+                      "Users may only see their own orders", "prevent cross-organization reads",
+                      "isolate records between companies", "hide other users' invoices",
+                      "only show records created by the current user", "只改文案，另加行级过滤"):
+            with self.subTest(brief=brief):
+                self.brief=brief
+                self.assertEqual(self.preview("--plan")["level"],"L4")
+                self.assertEqual(self.preview("--level","L2")["route"],"local")
+                with self.assertRaises(ValueError):
+                    self.preview("--level","L3","--send")
+
+    def test_context_and_uncertainty_stay_local(self):
+        for path in ("lib/row_level_filter.py","src/AccessControl.java","lib/ownerOnly.py"):
+            with self.subTest(path=path):
+                self.assertEqual(self.preview("--plan","--context",path)["level"],"L4")
+        for brief in ("", "  ", "待确认数据范围", "unclear access scope"):
+            self.brief=brief
+            self.assertEqual(self.preview("--plan")["route"],"local")
+
+    def test_simple_copy_and_ordinary_work(self):
+        for brief in ("更新按钮上的提示文字","调整按钮文案","Update the button label","fix typo"):
+            self.brief=brief
+            self.assertEqual(self.preview("--plan")["level"],"L1")
+        for brief in ("添加列表分页","show the order count","更新按钮点击逻辑"):
+            self.brief=brief
+            self.assertEqual(self.preview("--plan")["level"],"L2")
+
     def test_workspace_module_detection(self):
         plan=self.call(d,"--plan","--file","apps/a/source.py","--file","apps/b/source.py")[1]
         self.assertEqual((plan["level"],plan["units"]),("L3",2))

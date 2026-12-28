@@ -143,12 +143,23 @@ RISK = re.compile(r"权限|鉴权|认证|授权|租户|归属|所有权|加密|�
                   r"credential|oauth|secret|production|token|password|passwd|密令|口令|令牌|登录|签名密钥|发布|删除数据|线上|真实用户|\biam\b|\.sql\b|\b(?:acl|rbac)\b", re.I)
 COMPLEX = re.compile(r"跨模块|并发|多线程|架构|解析器|协议|状态机|调度器|重构|并行|"
                      r"cross.module|concurren|refactor|parser|architecture|protocol|state.machine", re.I)
-SMALL = re.compile(r"^(仅|只需|只)?(修正错别字|改文案|调整格式|格式化|排版|typo|format only)", re.I)
+BOUNDARY = re.compile(
+    r"本人|自己|他人|各自|所属|彼此|互相不可|当前(用户|账号|账户|成员)|"
+    r"(跨|不同|其他|本)(公司|用户|部门|组织|团队|空间|账号|账户)|"
+    r"可见(性|范围)|数据(范围|隔离)|行级|访问控制|待确认|风险不明|"
+    r"owner[ _-]*only|row[ _-]*level|access[ _-]*(control|scope)|"
+    r"cross[ _-]*(org|account|company|user|workspace)|"
+    r"\b(own|other users?|current (user|account)|isolate|visibility|unclear)\b", re.I)
+SMALL = re.compile(
+    r"^(仅|只需|只)?(修正错别字|改文案|调整格式|格式化|排版|typo|fix typo|format only|"
+    r"(更新|调整|修改)(按钮上?的?)?(文案|提示文字)|update (the )?button label)", re.I)
+
 
 def route(level, brief, files, context, retry=False, estimate=None, units=1, limit=16384):
     """The coordinator assesses semantics. Automatic hints may only narrow external use."""
     flags = " ".join([brief] + files + context)
-    if level not in ("L0", "L1") and RISK.search(flags):
+    if level not in ("L0", "L1") and (
+            not brief.strip() or RISK.search(flags) or BOUNDARY.search(flags)):
         level = "L4"
     if level == "auto":
         if not files or SMALL.search(brief.strip()):
