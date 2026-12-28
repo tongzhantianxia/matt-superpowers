@@ -47,6 +47,22 @@ class QA(unittest.TestCase):
         result=self.cli('init','qa.json',code=code)
         return self.handoff() if code==0 else result
 
+    def test_manual_transfer_is_local_and_invalidated(self):
+        (self.repo/'qa.json').write_text(json.dumps(self.spec))
+        self.cli('init','qa.json')
+        def transfer(*args,note=''):
+            result=subprocess.run([sys.executable,'-B',str(TOOL.with_name('hybrid.py')),*args],
+                                  cwd=self.repo,env=self.env,input=note,capture_output=True,text=True)
+            self.assertEqual(result.returncode,0,result.stderr)
+            return json.loads(result.stdout)
+        transfer('save','demo','--mode','gpt',note='add a failing case')
+        self.assertEqual(transfer('resume')['transfer']['source'],'gpt')
+        (self.repo/'a.py').write_text('a=2')
+        self.assertEqual(transfer('resume','demo')['transfer'],{'stale':True})
+        (self.repo/'.project-managed').touch()
+        with self.assertRaises(AssertionError):
+            transfer('resume','demo')
+
     def test_evaluator_packet_is_scoped_and_revoked(self):
         (self.repo/'qa.json').write_text(json.dumps(self.spec))
         self.cli('init','qa.json')

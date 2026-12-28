@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 HOME = Path.home().resolve()
 BASE = HOME / ".config/matt-superpowers"
 BACKUPS = BASE / "backups"
-TOOLS = ("compat.py", "dispatch.py", "baseline.py", "worktrees.py", "test_22.py", "task.py")
+TOOLS = ("compat.py", "dispatch.py", "baseline.py", "worktrees.py", "test_22.py", "task.py", "hybrid.py")
 GUIDES = tuple("engineering/" + name + ".md" for name in
                ("agent-roles", "lifecycle", "quality-policy", "evidence-policy"))
 RULES = {"codex": HOME / ".codex/AGENTS.md", "claude": HOME / ".claude/CLAUDE.md"}

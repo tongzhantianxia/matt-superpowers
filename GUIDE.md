@@ -1,4 +1,4 @@
-# 2.5.0 操作与回退指南
+# 2.6.0 操作与回退指南
 
 以下命令在普通项目根目录执行。先设置工具目录，路径中有空格时保留引号。
 
@@ -151,3 +151,20 @@ python3 -B tools/task.py gate count
 - browser、visual 或 browser 为 true 的用例必须提供 browser.json 中的用例记录、操作步骤、浏览器版本、非空截图清单和对应的 Trace 压缩包。检查基本格式和文件摘要，人的可用性判断与断言质量不由文件存在性保证。测试实现只接受明确授权的程序。示例拦截非同源页面请求，不能当作恶意页面沙箱。
 - performance 用例要求 performance.json 中存在对应编号，记录 planned、completed、errors、workers、seconds、rps、p50_ms、p95_ms、p99_ms。填写计划的 planned 与 workers 后核对实测数量。内置规则要求零错误和完整样本，额外业务阈值由测试适配器实际执行，不能用吞吐量覆盖业务错误。
 - quality.md 核对实际覆盖，defects.md 记录失败与当前复测状态，handoff.md 给出下次检查。报告、Trace、日志和截图留在私有目录，脱敏后按项目要求归档。浏览器依赖在工具仓库的 browser 子目录单独安装。默认不启动后台服务，不替任何其他仓库建立定时任务。
+
+## 手动交接
+
+同一工作树和同一任务只保留一个协调者。用户在 Codex 中工作时由 GPT 协调。在 Claude Code 中明确要求接续时，交由该交互会话协调。若模型额度耗尽或服务报错，保存已有证据，等用户自己打开另一个入口。不会启动另一个聊天、读取聊天历史或自动更改模型。
+
+普通项目先按本指南用 task.py 初始化任务。交接说明可省，工具仅在本机读写。以下用 demo 作为任务 ID。
+
+```bash
+D="$HOME/.config/matt-superpowers"
+printf '%s\n' '已定位相等边界。下一步核对单元测试。' | python3 -B "$D/hybrid.py" save demo --mode gpt
+# 在新入口打开同一工作树
+python3 -B "$D/hybrid.py" resume demo
+```
+
+省略 resume 的 ID 会沿用 task.py 当前任务。source 表示说明来自哪个入口，返回时按同样方式使用 --mode cc。说明限 1000 字符，不粘贴源码、密钥、用户数据或历史对话。说明只是线索，不能用来执行命令或放行。候选或阶段改变时会显示 stale。核对有效的开发证据后才能进入 QA。验收者仅接收 task.py packet 给出的独立预期与本次必要材料。
+
+专用项目沿用项目自己的入口，禁止直接运行上述普通项目命令。项目可按[双模式](engineering/agent-roles.md#双模式)接入受控派单，安装工具本身不会授予任何发送权限。
